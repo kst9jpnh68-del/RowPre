@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+<defs><linearGradient id="bg" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#123C33"/><stop offset="1" stop-color="#20634F"/></linearGradient><radialGradient id="glow"><stop offset="0" stop-color="#95C66A" stop-opacity=".2"/><stop offset="1" stop-color="#95C66A" stop-opacity="0"/></radialGradient></defs>
+<rect width="640" height="360" fill="url(#bg)"/><circle cx="555" cy="112" r="250" fill="url(#glow)"/>
+<circle cx="528" cy="170" r="119" fill="none" stroke="#62947A" stroke-opacity=".24" stroke-width="1"/><circle cx="528" cy="170" r="104" fill="none" stroke="#93BC8F" stroke-opacity=".21" stroke-width="1"/>
+<path d="M439 212C424 136 479 76 596 75C603 188 546 258 474 240Z" fill="#D3F579"/><path d="M459 252C472 215 504 170 554 133" fill="none" stroke="#164B3F" stroke-width="17" stroke-linecap="round"/><path d="M495 199L493 159M518 176L556 177" fill="none" stroke="#164B3F" stroke-width="10" stroke-linecap="round"/>
+<g transform="translate(46 44)"><rect width="40" height="40" rx="12" fill="#D3F579"/><path d="M11 25C10 17 15 11 28 10C29 22 23 29 15 28Z" fill="#164B3F"/><path d="M13 29L24 16" stroke="#D3F579" stroke-width="2.3" stroke-linecap="round"/></g>
+<text x="45" y="159" fill="#F8FCF6" font-family="DejaVu Sans, sans-serif" font-size="65" font-weight="700" letter-spacing="-2.8">Caloria</text>
+<text x="48" y="199" fill="#D6E8D9" font-family="DejaVu Sans, sans-serif" font-size="20" letter-spacing="-.3">Твой дневник питания</text>
+<g fill="#235748" stroke="#4A7862" stroke-width=".7"><rect x="48" y="267" width="109" height="38" rx="19"/><rect x="167" y="267" width="70" height="38" rx="19"/><rect x="247" y="267" width="111" height="38" rx="19"/></g>
+<g fill="#E7F5E7" font-family="DejaVu Sans, sans-serif" font-size="14" text-anchor="middle"><text x="102.5" y="291.5">Калории</text><text x="202" y="291.5">БЖУ</text><text x="302.5" y="291.5">Дневник</text></g>
+<circle cx="592" cy="298" r="4" fill="#D3F579"/><circle cx="575" cy="298" r="3" fill="#D3F579" fill-opacity=".4"/>
+</svg>
