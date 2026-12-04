@@ -335,18 +335,41 @@ function initApp() {
       const energy = element('span','meal-card-total'); energy.append(element('strong','',list.length ? fmt(kcal,0) : '—'), element('small','','ккал'));
       card.append(pict,body,energy,icon('plus')); $('home-meals').append(card);
     }
-    $('water-total').replaceChildren(document.createTextNode(`${fmt(state.water[selectedDate] || 0,0)} `),element('small','','мл'));
+    const waterMl = state.water[selectedDate] || 0;
+    $('water-total').replaceChildren(document.createTextNode(`${fmt(waterMl,0)} `),element('small','','мл'));
+    const removeWater = $('remove-water');
+    if (removeWater) {
+      const step = fmt(waterMl > 0 ? Math.min(waterMl, 250) : 250);
+      removeWater.disabled = waterMl === 0;
+      removeWater.textContent = `− ${step} мл`;
+      removeWater.setAttribute('aria-label', `Убрать ${step} мл воды`);
+    }
     $('home-extra-nutrients').replaceChildren();
     for (const [key,label,unit] of [['fiber','Клетчатка','г'],['sugar','Сахара','г'],['sodium','Натрий','мг']]) {
       const block = element('div','extra-nutrient'); block.append(element('span','',label),element('strong','',total[key] == null ? '—' : `${fmt(total[key],key === 'sodium' ? 0 : 1)} ${unit}`)); $('home-extra-nutrients').append(block);
     }
   }
-  $('add-water').addEventListener('click', () => {
-    const date = selectedDate, amount = state.water[date] || 0;
-    if (amount + 250 > 20000) { toast('Проверь объём воды: в записи уже 20 000 мл.'); return; }
-    const next = copy(state); next.water[date] = amount + 250;
-    commit(next,'Добавлено 250 мл воды.',() => { const restored = copy(state); restored.water[date] = Math.max(0,(restored.water[date] || 0)-250); commit(restored,'Добавление воды отменено.'); });
-  });
+  function changeWater(delta) {
+    const date = selectedDate;
+    const previous = state.water[date] || 0;
+    const updated = Math.max(0, previous + delta);
+    if (updated === previous) return;
+    if (updated > 20000) {
+      toast('За один день можно записать до 20 000 мл воды.');
+      return;
+    }
+    const next = copy(state);
+    next.water[date] = updated;
+    const amount = fmt(Math.abs(updated - previous));
+    const message = delta > 0 ? `Добавлено ${amount} мл воды.` : `Убрано ${amount} мл воды.`;
+    commit(next, message, () => {
+      const restored = copy(state);
+      restored.water[date] = previous;
+      commit(restored, 'Изменение объёма воды отменено.');
+    });
+  }
+  $('add-water').addEventListener('click', () => changeWater(250));
+  $('remove-water')?.addEventListener('click', () => changeWater(-250));
 
   function renderFoods() {
     const query = $('food-search').value.trim();

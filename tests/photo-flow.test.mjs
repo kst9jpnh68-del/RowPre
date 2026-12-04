@@ -285,3 +285,41 @@ test('photo analysis failure leaves a previously saved diary and settings intact
   assert.deepEqual(app.snapshot().entries,initialState.entries);
   assert.deepEqual(app.snapshot().settings,initialState.settings);
 });
+
+test('water can be removed after reopening the diary, without affecting another date', options, async t => {
+  const date = '2026-12-03';
+  const otherDate = '2026-12-02';
+  const initialState = {
+    version: 2,
+    entries: [],
+    settings: { name: '', calorieGoal: null },
+    water: { [date]: 375, [otherDate]: 750 }
+  };
+  let saved;
+
+  await t.test('subtracts one glass from a saved total', async t => {
+    const app = await mount(t, { url: 'https://caloria.test/#home', initialState });
+    app.input('home-date-input', date);
+    app.$('remove-water').click();
+    assert.equal(app.$('water-total').textContent, '125 мл');
+    saved = JSON.parse(app.window.localStorage.getItem('caloria-v2'));
+    assert.deepEqual(saved.water, { [date]: 125, [otherDate]: 750 });
+  });
+
+  await t.test('a smaller remainder can be cleared, then adding works again', async t => {
+    const app = await mount(t, { url: 'https://caloria.test/#home', initialState: saved });
+    app.input('home-date-input', date);
+    const remove = app.$('remove-water');
+    assert.equal(app.$('water-total').textContent, '125 мл');
+    remove.click();
+    assert.equal(app.$('water-total').textContent, '0 мл');
+    assert.equal(remove.disabled, true);
+    app.input('home-date-input', otherDate);
+    assert.equal(app.$('water-total').textContent, '750 мл');
+    assert.equal(remove.disabled, false);
+    app.input('home-date-input', date);
+    app.$('add-water').click();
+    assert.equal(app.$('water-total').textContent, '250 мл');
+    assert.equal(remove.disabled, false);
+  });
+});
