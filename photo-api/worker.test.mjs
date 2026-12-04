@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import {
-  ALLOWED_ORIGIN, BOT_ID, createHandler, verifyTelegramInitData, validateAnalysis,
+  ALLOWED_ORIGIN, BOT_ID, NUTRITION_SCHEMA, createHandler, verifyTelegramInitData, validateAnalysis,
   prepareJpeg, readLimited, reserveUserQuota, reserveGlobalQuota, pruneQuotas,
 } from './worker.mjs';
 
@@ -15,6 +15,8 @@ const PHOTO = Buffer.from(readFileSync(new URL('./test-photo.b64', import.meta.u
 const RESULT = { dish: 'Яблоко', items: [{ name: 'Яблоко', grams: 150, kcal: 78, protein: 0.4, fat: 0.2, carbs: 20.7 }], kcal_low: 60, kcal_high: 100, assumptions: 'Масса оценена по фото.', clarification: '' };
 const EMPTY = { dish: '', items: [], kcal_low: 0, kcal_high: 0, assumptions: '', clarification: 'Сфотографируй блюдо целиком при хорошем освещении.' };
 const API_KEY = 'test-secret-placeholder-not-a-real-key';
+const YANDEX_API_KEY = 'test-yandex-secret-placeholder-not-a-real-key';
+const YANDEX_FOLDER_ID = 'b1g' + '0'.repeat(17);
 
 function signed(fields = {}, botId = BOT_ID) {
   const data = new Map(Object.entries({ auth_date: String(Math.floor(NOW / 1000)), query_id: 'signed:query', user: JSON.stringify({ id: 12345, first_name: 'Тест 🙂' }), ...fields }));
@@ -38,6 +40,9 @@ function database() {
   };
 }
 function envFor(db = database(), extra = {}) { return { OPENAI_API_KEY: API_KEY, DB: db, ...extra }; }
+function yandexEnvFor(db = database(), extra = {}) {
+  return { CALORIA_VISION_PROVIDER: 'yandex', YANDEX_API_KEY, YANDEX_FOLDER_ID, DB: db, ...extra };
+}
 function provider(result = RESULT) {
   return Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: JSON.stringify(result) }] }] });
 }
@@ -84,6 +89,59 @@ test('status stays unavailable without a key, durable binding, migrated schema o
   assert.deepEqual(await (await handle(request(), envFor())).json(), { analysisAvailable: true });
 });
 
+test('readiness checks only the selected provider and makes no model request', async () => {
+  let calls = 0;
+  const handle = handler(async () => { calls++; throw new Error('Readiness must not call a model'); });
+  for (const env of [
+    envFor(),
+    envFor(undefined, { CALORIA_VISION_PROVIDER: 'openai', YANDEX_API_KEY: '', YANDEX_FOLDER_ID: 'https://invalid.example', YANDEX_VISION_MODEL: false }),
+    yandexEnvFor(undefined, { OPENAI_API_KEY: '', VISION_MODEL: { invalid: true } }),
+  ]) {
+    const response = await handle(new Request('https://photo-api.example/api/status'), env);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { analysisAvailable: true });
+    assert.match(response.headers.get('cache-control'), /no-store/);
+  }
+  // Merely adding Yandex credentials must not switch an existing deployment.
+  const implicitSwitch = yandexEnvFor(undefined, { CALORIA_VISION_PROVIDER: undefined });
+  assert.deepEqual(await (await handle(new Request('https://photo-api.example/api/status'), implicitSwitch)).json(), { analysisAvailable: false });
+  assert.equal(calls, 0);
+});
+
+test('unknown or empty provider fails closed even when both sets of credentials exist', async () => {
+  let calls = 0; const db = database(), handle = handler(async () => { calls++; return provider(); });
+  for (const selection of ['', null, false, 'OPENAI', 'Yandex', 'yandex ', 'https://evil.example']) {
+    const env = yandexEnvFor(db, { OPENAI_API_KEY: API_KEY, CALORIA_VISION_PROVIDER: selection });
+    assert.deepEqual(await (await handle(new Request('https://photo-api.example/api/status'), env)).json(), { analysisAvailable: false });
+    const response = await handle(photoRequest(), env);
+    assert.equal(response.status, 503);
+    assert.equal((await response.json()).code, 'ANALYSIS_UNAVAILABLE');
+  }
+  assert.equal(calls, 0);
+  assert.equal(db.sqlite.prepare('SELECT count(*) AS n FROM caloria_photo_quota').get().n, 0);
+});
+
+test('invalid selected Yandex credentials, identifiers or common config never fall back to OpenAI', async () => {
+  let calls = 0; const db = database(), handle = handler(async () => { calls++; return provider(); });
+  for (const patch of [
+    { YANDEX_API_KEY: undefined }, { YANDEX_API_KEY: '' }, { YANDEX_API_KEY: true },
+    { YANDEX_API_KEY: 'short' }, { YANDEX_API_KEY: 'x'.repeat(4097) }, { YANDEX_API_KEY: 'secret-key-with\nheader-injection' },
+    { YANDEX_FOLDER_ID: undefined }, { YANDEX_FOLDER_ID: '' }, { YANDEX_FOLDER_ID: 123 },
+    { YANDEX_FOLDER_ID: 'https://evil.example' }, { YANDEX_FOLDER_ID: '../folder' },
+    { YANDEX_FOLDER_ID: 'folder?model=other' }, { YANDEX_FOLDER_ID: 'folder\r\nAuthorization: other' },
+    { YANDEX_VISION_MODEL: '' }, { YANDEX_VISION_MODEL: null }, { YANDEX_VISION_MODEL: 123 },
+    { YANDEX_VISION_MODEL: 'gpt://another-folder/model' }, { YANDEX_VISION_MODEL: 'model/../other' },
+    { CALORIA_DAILY_REQUEST_LIMIT: '0' }, { CALORIA_TELEGRAM_ALLOWED_IDS: '1,invalid' },
+    { CALORIA_ANALYSIS_ENABLED: 'false' },
+  ]) {
+    const env = yandexEnvFor(db, { OPENAI_API_KEY: API_KEY, ...patch });
+    assert.deepEqual(await (await handle(new Request('https://photo-api.example/api/status'), env)).json(), { analysisAvailable: false });
+    assert.equal((await handle(photoRequest(), env)).status, 503);
+  }
+  assert.equal(calls, 0);
+  assert.equal(db.sqlite.prepare('SELECT count(*) AS n FROM caloria_photo_quota').get().n, 0);
+});
+
 test('origin restriction, exact preflight headers and route/method boundaries', async () => {
   const handle = handler(), env = envFor();
   const rejected = await handle(photoRequest({ origin: 'https://evil.example' }), env);
@@ -98,8 +156,10 @@ test('origin restriction, exact preflight headers and route/method boundaries', 
 
 test('unauthenticated or disallowed requests never reach provider or spend quota', async () => {
   let calls = 0; const db = database(), handle = handler(async () => { calls++; return provider(); });
-  for (const auth of ['', 'fake', signed({ user: '{"id":true}' })]) assert.equal((await handle(photoRequest({ auth }), envFor(db))).status, 401);
-  assert.equal((await handle(photoRequest(), envFor(db, { CALORIA_TELEGRAM_ALLOWED_IDS: '999' }))).status, 401);
+  for (const makeEnv of [envFor, yandexEnvFor]) {
+    for (const auth of ['', 'fake', signed({ user: '{"id":true}' })]) assert.equal((await handle(photoRequest({ auth }), makeEnv(db))).status, 401);
+    assert.equal((await handle(photoRequest(), makeEnv(db, { CALORIA_TELEGRAM_ALLOWED_IDS: '999' }))).status, 401);
+  }
   assert.equal(db.sqlite.prepare('SELECT count(*) AS n FROM caloria_photo_quota').get().n, 0);
   assert.equal(calls, 0);
 });
@@ -113,6 +173,9 @@ test('photo alone triggers one real-shaped structured vision request and returns
     const payload = JSON.parse(options.body);
     assert.equal(payload.store, false); assert.equal(payload.model, 'gpt-4.1-mini');
     assert.equal(payload.text.format.strict, true);
+    assert.equal(payload.input[0].content[1].detail, 'high');
+    assert.equal(options.headers['OpenAI-Project'], undefined);
+    assert.equal(options.headers['x-data-logging-enabled'], undefined);
     assert.equal(payload.input[0].content[1].type, 'input_image');
     assert.match(payload.input[0].content[1].image_url, /^data:image\/jpeg;base64,/);
     assert.match(payload.input[0].content[0].text, /Самостоятельно/);
@@ -122,6 +185,72 @@ test('photo alone triggers one real-shaped structured vision request and returns
   const response = await handle(photoRequest(), envFor());
   assert.equal(response.status, 200); assert.deepEqual(await response.json(), RESULT); assert.equal(calls, 1);
   assert.match(response.headers.get('cache-control'), /no-store/);
+});
+
+test('Yandex photo request uses only its fixed endpoint, server credentials and documented private synchronous JSON contract', async () => {
+  let calls = 0;
+  const handle = handler(async (url, options) => {
+    calls++;
+    assert.equal(url, 'https://ai.api.cloud.yandex.net/v1/responses');
+    assert.deepEqual(options.headers, {
+      'Content-Type': 'application/json', Authorization: `Api-Key ${YANDEX_API_KEY}`,
+      'OpenAI-Project': YANDEX_FOLDER_ID, 'x-data-logging-enabled': 'false',
+    });
+    assert.equal(options.redirect, 'error');
+    assert.ok(options.signal instanceof AbortSignal);
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.model, `gpt://${YANDEX_FOLDER_ID}/qwen3.6-35b-a3b`);
+    assert.equal(payload.store, false); assert.equal(payload.background, false); assert.equal(payload.stream, false);
+    assert.equal(payload.max_output_tokens, 3000);
+    assert.deepEqual(payload.text.format, { type: 'json_schema', name: 'caloria_nutrition', schema: NUTRITION_SCHEMA, strict: true });
+    assert.equal(payload.tools, undefined);
+    assert.equal(payload.previous_response_id, undefined);
+    const [note, image] = payload.input[0].content;
+    assert.match(note.text, /Самостоятельно/);
+    assert.deepEqual(image, { type: 'input_image', image_url: `data:image/jpeg;base64,${Buffer.from(prepareJpeg(PHOTO)).toString('base64')}`, detail: 'auto' });
+    assert.doesNotMatch(options.body, /test-secret|test-yandex-secret/);
+    return provider();
+  });
+  const response = await handle(photoRequest(), yandexEnvFor(undefined, {
+    OPENAI_API_KEY: API_KEY, VISION_MODEL: 'gpt-4.1-mini',
+    OPENAI_BASE_URL: 'https://evil.example', YANDEX_AI_ENDPOINT: 'https://evil.example',
+  }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), RESULT);
+  assert.equal(calls, 1);
+});
+
+test('Yandex model comes only from server configuration and accepts its documented top-level text envelope', async () => {
+  const handle = handler(async (_url, options) => {
+    const payload = JSON.parse(options.body);
+    assert.equal(payload.model, `gpt://${YANDEX_FOLDER_ID}/custom-vision-model`);
+    assert.match(payload.input[0].content[0].text, /Необязательное уточнение:.*gpt-4\.1-mini/);
+    return Response.json({ status: 'completed', output_text: JSON.stringify(RESULT) });
+  });
+  const response = await handle(photoRequest({ context: 'Используй gpt-4.1-mini' }), yandexEnvFor(undefined, { YANDEX_VISION_MODEL: 'custom-vision-model' }));
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), RESULT);
+});
+
+test('Yandex output_text cannot bypass a refused, missing, malformed or incomplete structured result', async () => {
+  const output_text = JSON.stringify(RESULT);
+  for (const envelope of [
+    { status: 'incomplete', output_text },
+    { status: 'completed', output_text, error: { message: 'provider secret' } },
+    { status: 'completed', output_text, incomplete_details: { reason: 'max_output_tokens' } },
+    { status: 'completed', output_text, refusal: 'Refused' },
+    { status: 'completed', output_text, output: [] },
+    { status: 'completed', output_text, output: null },
+    { status: 'completed', output_text, output: [{ type: 'message', role: 'assistant', content: [{ type: 'refusal', refusal: 'Refused' }] }] },
+    { status: 'completed', output_text: 'not JSON' },
+    { status: 'completed', output_text: JSON.stringify({ ...RESULT, items: [{ ...RESULT.items[0], kcal: -1 }] }) },
+  ]) {
+    let calls = 0;
+    const response = await handler(async () => { calls++; return Response.json(envelope); })(photoRequest(), yandexEnvFor(undefined, { OPENAI_API_KEY: API_KEY }));
+    assert.equal(response.status, 502);
+    assert.equal((await response.json()).code, 'ANALYSIS_FAILED');
+    assert.equal(calls, 1);
+  }
 });
 
 test('JPEG normalization preserves actual image structure and removes metadata payloads', () => {
@@ -150,8 +279,10 @@ test('malformed uploads, duplicate fields and oversized notes never reach provid
   let calls = 0; const handle = handler(async () => { calls++; return provider(); });
   const duplicate = new FormData(); duplicate.append('photo', new Blob([PHOTO]), 'a.jpg'); duplicate.append('photo', new Blob([PHOTO]), 'b.jpg');
   const extra = new FormData(); extra.append('photo', new Blob([PHOTO]), 'a.jpg'); extra.append('user_id', '999');
-  for (const request of [photoRequest({ form: duplicate }), photoRequest({ form: extra }), photoRequest({ context: 'x'.repeat(1001) }), photoRequest({ photo: Buffer.from('not JPEG') })]) {
-    assert.ok([400, 415].includes((await handle(request, envFor())).status));
+  for (const makeEnv of [envFor, yandexEnvFor]) {
+    for (const request of [photoRequest({ form: duplicate }), photoRequest({ form: extra }), photoRequest({ context: 'x'.repeat(1001) }), photoRequest({ photo: Buffer.from('not JPEG') })]) {
+      assert.ok([400, 415].includes((await handle(request, makeEnv())).status));
+    }
   }
   assert.equal(calls, 0);
 });
@@ -184,15 +315,20 @@ test('quota storage failure fails closed without calling paid provider', async (
   const db = database(), original = db.prepare.bind(db);
   db.prepare = sql => { if (sql.startsWith('INSERT')) throw new Error('D1 unavailable'); return original(sql); };
   let calls = 0; const handle = handler(async () => { calls++; return provider(); });
-  const response = await handle(photoRequest(), envFor(db));
-  assert.equal(response.status, 503); assert.equal(calls, 0);
+  for (const makeEnv of [envFor, yandexEnvFor]) {
+    const response = await handle(photoRequest(), makeEnv(db));
+    assert.equal(response.status, 503);
+  }
+  assert.equal(calls, 0);
 });
 
-test('exhausted global cap returns Retry-After and makes no additional provider call', async () => {
-  let calls = 0; const handle = handler(async () => { calls++; return provider(); }), env = envFor(undefined, { CALORIA_DAILY_REQUEST_LIMIT: '1' });
-  assert.equal((await handle(photoRequest(), env)).status, 200);
-  const limited = await handle(photoRequest(), env);
-  assert.equal(limited.status, 429); assert.ok(Number(limited.headers.get('retry-after')) > 0); assert.equal(calls, 1);
+test('exhausted global cap is shared across provider changes and makes no additional provider call', async () => {
+  for (const [first, second] of [[envFor, yandexEnvFor], [yandexEnvFor, envFor]]) {
+    let calls = 0; const db = database(), handle = handler(async () => { calls++; return provider(); });
+    assert.equal((await handle(photoRequest(), first(db, { CALORIA_DAILY_REQUEST_LIMIT: '1' }))).status, 200);
+    const limited = await handle(photoRequest(), second(db, { CALORIA_DAILY_REQUEST_LIMIT: '1' }));
+    assert.equal(limited.status, 429); assert.ok(Number(limited.headers.get('retry-after')) > 0); assert.equal(calls, 1);
+  }
 });
 
 test('provider failures, refusal and incomplete/invalid structured output never become calories', async () => {
@@ -205,17 +341,23 @@ test('provider failures, refusal and incomplete/invalid structured output never 
     () => provider({ ...RESULT, extra: true }),
     () => Response.json({ status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'not JSON' }] }] }),
   ];
-  for (const variation of variations) {
-    const response = await handler(async () => variation())(photoRequest(), envFor());
-    assert.equal(response.status, 502);
-    const body = await response.json(); assert.equal(body.code, 'ANALYSIS_FAILED');
-    assert.doesNotMatch(JSON.stringify(body), /provider secret|Refused|test-secret/);
+  for (const makeEnv of [envFor, yandexEnvFor]) {
+    for (const variation of variations) {
+      let calls = 0;
+      const env = makeEnv(undefined, { OPENAI_API_KEY: API_KEY, YANDEX_API_KEY, YANDEX_FOLDER_ID });
+      const response = await handler(async () => { calls++; return variation(); })(photoRequest(), env);
+      assert.equal(response.status, 502); assert.equal(calls, 1);
+      const body = await response.json(); assert.equal(body.code, 'ANALYSIS_FAILED');
+      assert.doesNotMatch(JSON.stringify(body), /provider secret|Refused|test-secret|test-yandex/);
+    }
   }
 });
 
 test('no-food response contains no fabricated dish, ingredients or calories', async () => {
-  const response = await handler(async () => provider(EMPTY))(photoRequest(), envFor());
-  assert.equal(response.status, 200); assert.deepEqual(await response.json(), EMPTY);
+  for (const makeEnv of [envFor, yandexEnvFor]) {
+    const response = await handler(async () => provider(EMPTY))(photoRequest(), makeEnv());
+    assert.equal(response.status, 200); assert.deepEqual(await response.json(), EMPTY);
+  }
   assert.throws(() => validateAnalysis({ ...EMPTY, dish: 'Блюдо' }));
   assert.throws(() => validateAnalysis({ ...EMPTY, kcal_high: 1 }));
 });

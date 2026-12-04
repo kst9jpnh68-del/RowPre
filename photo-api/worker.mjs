@@ -186,6 +186,28 @@ export function prepareJpeg(bytes) {
   throw invalidPhoto();
 }
 
+function validApiKey(value) {
+  return typeof value === 'string' && /^[\x21-\x7e]{20,4096}$/.test(value.trim());
+}
+
+/** Select credentials and model only from server configuration, never the request. */
+function visionConfigFor(env) {
+  const provider = env.CALORIA_VISION_PROVIDER === undefined ? 'openai' : env.CALORIA_VISION_PROVIDER;
+  if (provider === 'openai') {
+    const model = env.VISION_MODEL === undefined || env.VISION_MODEL === '' ? 'gpt-4.1-mini' : env.VISION_MODEL;
+    if (!validApiKey(env.OPENAI_API_KEY) || typeof model !== 'string' || !/^[a-zA-Z0-9._-]{1,100}$/.test(model)) return null;
+    return { provider, model };
+  }
+  if (provider === 'yandex') {
+    const folderId = env.YANDEX_FOLDER_ID, model = env.YANDEX_VISION_MODEL === undefined ? 'qwen3.6-35b-a3b' : env.YANDEX_VISION_MODEL;
+    // A folder/model is an identifier, not a URL, path, header value or credential.
+    if (!validApiKey(env.YANDEX_API_KEY) || typeof folderId !== 'string' || !/^[a-z][a-z0-9-]{1,63}$/.test(folderId)
+      || typeof model !== 'string' || !/^[a-zA-Z0-9._-]{1,100}$/.test(model)) return null;
+    return { provider, folderId, model: `gpt://${folderId}/${model}` };
+  }
+  return null;
+}
+
 function configFor(env) {
   const daily = env.CALORIA_DAILY_REQUEST_LIMIT === undefined ? 100 : Number(env.CALORIA_DAILY_REQUEST_LIMIT);
   const rawIds = env.CALORIA_TELEGRAM_ALLOWED_IDS ?? '';
@@ -193,10 +215,9 @@ function configFor(env) {
   const ids = rawIds ? rawIds.split(',').map(value => value.trim()) : [];
   if (!Number.isInteger(daily) || daily < 1 || daily > 10000
     || ids.some(id => !/^\d+$/.test(id) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0)) return null;
-  const model = env.VISION_MODEL || 'gpt-4.1-mini';
-  if (typeof model !== 'string' || !/^[a-zA-Z0-9._-]{1,100}$/.test(model)) return null;
-  if (env.CALORIA_ANALYSIS_ENABLED === 'false' || typeof env.OPENAI_API_KEY !== 'string' || env.OPENAI_API_KEY.trim().length < 20 || !env.DB || typeof env.DB.prepare !== 'function') return null;
-  return { daily, allowedIds: new Set(ids.map(Number)), model };
+  const vision = visionConfigFor(env);
+  if (!vision || env.CALORIA_ANALYSIS_ENABLED === 'false' || !env.DB || typeof env.DB.prepare !== 'function') return null;
+  return { daily, allowedIds: new Set(ids.map(Number)), ...vision };
 }
 
 async function databaseReady(db) {
@@ -252,31 +273,44 @@ function dataUrl(bytes) {
 }
 
 export async function callVision(jpeg, context, env, config, fetchImpl = globalThis.fetch) {
+  const yandex = config.provider === 'yandex';
+  const endpoint = yandex ? 'https://ai.api.cloud.yandex.net/v1/responses' : 'https://api.openai.com/v1/responses';
+  const headers = { 'Content-Type': 'application/json', ...(yandex ? {
+    Authorization: `Api-Key ${env.YANDEX_API_KEY.trim()}`,
+    'OpenAI-Project': config.folderId,
+    'x-data-logging-enabled': 'false',
+  } : { Authorization: `Bearer ${env.OPENAI_API_KEY.trim()}` }) };
   const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 35000);
   try {
-    const response = await fetchImpl('https://api.openai.com/v1/responses', {
+    const response = await fetchImpl(endpoint, {
       method: 'POST', redirect: 'error', signal: controller.signal,
-      headers: { 'Authorization': `Bearer ${env.OPENAI_API_KEY.trim()}`, 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ model: config.model, instructions: SYSTEM_PROMPT,
         input: [{ role: 'user', content: [
           { type: 'input_text', text: context ? `Определи блюдо и оцени его порцию по фото. Необязательное уточнение: ${context}` : 'Самостоятельно определи блюдо, видимые ингредиенты и их примерный вес. Рассчитай калории, белки, жиры и углеводы для этой порции.' },
-          { type: 'input_image', image_url: dataUrl(jpeg), detail: 'high' },
+          { type: 'input_image', image_url: dataUrl(jpeg), detail: yandex ? 'auto' : 'high' },
         ] }], text: { format: { type: 'json_schema', name: 'caloria_nutrition', schema: NUTRITION_SCHEMA, strict: true } },
-        max_output_tokens: 3000, store: false,
+        max_output_tokens: 3000, store: false, background: false, stream: false,
       }),
     });
     if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw new TypeError('Provider failure');
     const envelope = JSON.parse(new TextDecoder().decode(await readLimited(response, MAX_PROVIDER_BYTES)));
-    if (envelope.status !== 'completed' || !Array.isArray(envelope.output)) throw new TypeError('Incomplete provider result');
+    if (envelope.status !== 'completed' || envelope.error || envelope.incomplete_details || envelope.refusal) throw new TypeError('Incomplete provider result');
     const parts = [];
-    for (const output of envelope.output) {
-      if (output.type !== 'message') continue;
-      if (output.role !== 'assistant' || !Array.isArray(output.content)) throw new TypeError('Invalid provider message');
-      for (const part of output.content) {
-        if (part.type === 'refusal') throw new TypeError('Provider refusal');
-        if (part.type === 'output_text' && typeof part.text === 'string') parts.push(part.text);
+    if (Array.isArray(envelope.output)) {
+      for (const output of envelope.output) {
+        if (output.type !== 'message') continue;
+        if (output.role !== 'assistant' || !Array.isArray(output.content)) throw new TypeError('Invalid provider message');
+        for (const part of output.content) {
+          if (part.type === 'refusal') throw new TypeError('Provider refusal');
+          if (part.type === 'output_text' && typeof part.text === 'string') parts.push(part.text);
+        }
       }
-    }
+    } else if (yandex && !Object.hasOwn(envelope, 'output') && typeof envelope.output_text === 'string') {
+      // Yandex also documents this completed response envelope. Never use the
+      // convenience field to bypass an empty, malformed or refused output array.
+      parts.push(envelope.output_text);
+    } else throw new TypeError('Invalid provider output');
     if (parts.length !== 1 || parts[0].length > 30000) throw new TypeError('Missing structured output');
     return validateAnalysis(JSON.parse(parts[0]));
   } finally { clearTimeout(timer); }

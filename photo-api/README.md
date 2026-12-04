@@ -7,13 +7,15 @@ The normal flow needs only a photograph: the model identifies the dish and visib
 ## Runtime contract
 
 - Entrypoint: `worker.mjs`, default export `{ fetch }`.
-- Required secret: `OPENAI_API_KEY`, with access and usage capacity for the vision model.
+- `CALORIA_VISION_PROVIDER`: `openai` or `yandex`. Omission defaults to `openai` for existing deployments; an empty or unknown value fails closed. Credentials never select the provider automatically, and errors never cause a switch to another provider.
+- With `openai`: required server secret `OPENAI_API_KEY`; optional `VISION_MODEL` defaults to `gpt-4.1-mini`. Existing OpenAI configuration remains compatible.
+- With `yandex`: required server secret `YANDEX_API_KEY` and server setting `YANDEX_FOLDER_ID`; optional `YANDEX_VISION_MODEL` defaults to `qwen3.6-35b-a3b`. Supply the API key's secret value, not its ID. The model URI is built as `gpt://<YANDEX_FOLDER_ID>/<YANDEX_VISION_MODEL>`; do not enter a full URI in either setting.
+- Only the selected provider's credentials and model settings are checked. API keys must contain 20–4096 visible ASCII characters after trimming; folder IDs must be a single lowercase identifier of 2–64 letters, digits or hyphens, beginning with a letter; model names accept 1–100 ASCII letters, digits, dots, underscores or hyphens. These are local configuration checks, not proof that the key, folder or model is valid at the provider.
 - Required binding: migrated **D1 database named `DB`**. Apply `migrations/0001_photo_quota.sql` through the host's schema-migration workflow before enabling traffic. This migration contains only the quota table and index, with no seed/marker rows. For a Sites Vinext host, declare the equivalent table/index in its Drizzle schema and use the generated migration. Never execute migrations during a request.
-- Optional `VISION_MODEL`: defaults to `gpt-4.1-mini`, preserving the existing integration.
 - Optional `CALORIA_DAILY_REQUEST_LIMIT`: integer 1–10000, defaults to **100 requests per UTC day for the whole service**. This is a request cap, not a financial budget guarantee. Provider-side spending controls are separate.
 - Optional `CALORIA_TELEGRAM_ALLOWED_IDS`: comma-separated Telegram user IDs. Empty allows correctly authenticated users of this bot. A malformed list fails closed.
 - Optional `CALORIA_ANALYSIS_ENABLED=false`: disables analysis without deleting the key.
-- No bot token, browser API key, generic bearer bypass, or request-supplied model/provider URL is accepted.
+- No bot token, browser API key, generic bearer bypass, or request-supplied model/provider URL is accepted. Provider endpoints are fixed in source. Settings such as `OPENAI_BASE_URL` or `YANDEX_AI_ENDPOINT` cannot redirect the request or credentials.
 
 The bot ID `9126319213` and allowed browser origin `https://kst9jpnh68-del.github.io` are fixed in source. The backend does not need to be on the GitHub Pages origin; the application must use its actual HTTPS API base URL after publication. Do not invent a URL or put a secret in that public configuration.
 
@@ -27,7 +29,7 @@ For Sites hosting, preserve the current publishing workflow and source identity.
 {"analysisAvailable": false}
 ```
 
-Returns `false` until the API key, database binding and required schema are present. Readiness selects the required `bucket`, `used` and `expires_at` columns from `caloria_photo_quota`; an empty migrated table is ready, and missing tables/columns fail closed. No marker row is required. It also returns `false` when analysis is disabled or configuration is invalid. The endpoint does not make a paid provider call, validate billing on every load, or expose which secret is absent. `true` means server configuration is ready; a genuine authenticated photo request is still required to verify provider access end to end.
+Returns `false` until the selected provider's configuration, database binding and required schema are present. Yandex readiness requires its key and folder ID and does not require an OpenAI key; OpenAI readiness ignores Yandex settings. Readiness selects the required `bucket`, `used` and `expires_at` columns from `caloria_photo_quota`; an empty migrated table is ready, and missing tables/columns fail closed. No marker row is required. It also returns `false` when analysis is disabled or configuration is invalid. The endpoint does not make a paid provider call, validate billing on every load, or expose provider/secret details. `true` means server configuration is ready; a genuine authenticated photo request is still required to verify provider access end to end.
 
 ### `POST /api/analyze`
 
@@ -87,7 +89,19 @@ D1 uses atomic guarded `INSERT ... ON CONFLICT ... DO UPDATE ... WHERE ... RETUR
 
 Counters store only time buckets, verified numeric user IDs and counts. Cleanup deletes expired buckets older than one day in bounded batches after successful requests; quiet deployments may retain those counters until another successful request or an operator invokes `pruneQuotas`. No photos, notes, diary entries, raw authentication, model output or keys are stored in the database or application logs.
 
-The provider request uses the Responses API with image input, strict JSON schema, a 35-second timeout, no automatic retry and `store: false`. Server validation rejects incomplete/refused output, invalid field types, extra fields, implausible mass/energy, and ranges that do not contain the total. `store: false` disables response-resource storage; it does not promise that every provider retention mechanism is disabled.
+The provider request uses the Responses API with image input, strict JSON schema, a 35-second timeout, no automatic retry, no redirects and `store: false`, `background: false`, `stream: false`. Server validation rejects incomplete/refused output, invalid field types, extra fields, implausible mass/energy, and ranges that do not contain the total. `store: false` disables response-resource storage; it does not promise that every provider retention mechanism is disabled.
+
+## Yandex AI Studio connection
+
+Select `CALORIA_VISION_PROVIDER=yandex` and configure `YANDEX_API_KEY` and `YANDEX_FOLDER_ID` through the hosting platform's server environment/secret settings. The frontend configuration still contains only the public Caloria API base URL. A Yandex ID alone does not establish API access: the cloud needs an active linked billing account (`ACTIVE` or `TRIAL_ACTIVE`), the relevant service-account permissions, and a usable API key. The official multimodal guide specifies `ai.languageModels.user` and API key scope `yc.ai.foundationModels.execute`. Any payment or card setup belongs to the account owner. API usage is billed separately from ordinary account access; do not promise a free allowance.
+
+Requests go only to `https://ai.api.cloud.yandex.net/v1/responses`, with `Authorization: Api-Key …`, `OpenAI-Project: <folder ID>`, and `x-data-logging-enabled: false`. The normalized JPEG is sent inline as a Base64 data URL with `detail: auto`; no external file upload, photo URL, conversation history or tool is needed. The OpenAI path keeps its original endpoint, bearer authentication and `detail: high`.
+
+Yandex supports `text.format` JSON Schema with `strict: true`. The local nutrition validator remains authoritative for both providers. In addition to the normal `output` message array, Yandex documents a completed envelope with top-level `output_text`. This form is accepted only when the `output` field is absent. A top-level convenience field cannot override an empty, malformed or refused `output` array, an error, or an incomplete response. The nutrition response sent to the frontend is unchanged.
+
+Yandex's `store: false` disables saving the Responses object for later retrieval; the default response retention is 30 days. The separate `x-data-logging-enabled: false` header disables using request/response contents to improve the service. It does not disable service/audit metadata or independently enabled tracing. Do not enable tracing for this integration or claim that all provider retention has been eliminated. The application itself does not log or persist the photo, key, prompt or model response.
+
+Provider requests consume the same Telegram and global quotas as OpenAI. There is no fallback to another credential or model if access, billing, schema, timeout or provider processing fails. A successful mocked test confirms the integration contract only; acceptance still requires one authorized photo request after the owner has connected the account.
 
 ## Verification
 
@@ -98,7 +112,7 @@ node --check photo-api/worker.mjs
 node --test photo-api/worker.test.mjs
 ```
 
-Tests verify actual Ed25519 signatures with generated test keys, use real SQLite for the D1-compatible quota SQL, and mock the external provider. They cover missing configuration, schema/binding failure, CORS, auth tampering/age/user restrictions, bounded uploads, JPEG validation/metadata removal, simultaneous quota reservations, provider refusal/incomplete results, and non-food handling. `test-photo.b64` contains a generated solid-color JPEG solely for transport tests; it is not used as a model result or a sample user meal.
+Tests verify actual Ed25519 signatures with generated test keys, use real SQLite for the D1-compatible quota SQL, and mock both external providers. They cover provider-specific readiness and isolation, invalid configuration, fixed endpoints/headers, synchronous structured Yandex requests and response variants, schema/binding failure, CORS, auth tampering/age/user restrictions, bounded uploads, JPEG validation/metadata removal, simultaneous quota reservations, provider refusal/incomplete results, and non-food handling. `test-photo.b64` contains a generated solid-color JPEG solely for transport tests; it is not used as a model result or a sample user meal.
 
 Production acceptance still requires deployment, secure API connection, then a real photo sent from the intended Telegram Mini App. Unit tests alone do not prove that hosted recognition or provider billing works.
 
@@ -110,3 +124,9 @@ Production acceptance still requires deployment, secure API connection, then a r
 - [OpenAI image inputs](https://developers.openai.com/api/docs/guides/images-vision)
 - [OpenAI structured outputs](https://developers.openai.com/api/docs/guides/structured-outputs)
 - [GPT-4.1 mini capabilities](https://developers.openai.com/api/docs/models/gpt-4.1-mini)
+- [Yandex multimodal Responses API and Qwen3.6](https://aistudio.yandex.ru/ru/docs/ai-studio/operations/generation/multimodels-request-responses)
+- [Yandex Responses API reference and JSON Schema](https://aistudio.yandex.ru/ru/docs/ai-studio/api/Responses/createResponse)
+- [Yandex provider data retention](https://aistudio.yandex.ru/ru/docs/ai-studio/concepts/security/data-storage)
+- [Yandex disable request-content logging](https://aistudio.yandex.ru/ru/docs/ai-studio/operations/disable-logging)
+- [Yandex account, billing and API setup](https://aistudio.yandex.ru/ru/docs/ai-studio/quickstart/)
+- [Yandex AI Studio usage pricing](https://aistudio.yandex.ru/ru/docs/ai-studio/pricing)
