@@ -41,7 +41,7 @@ async function mount(t,{url='https://caloria.test/#add-photo',status,analyze,ini
   const html=await readFile(new URL('../index.html',import.meta.url),'utf8');
   const dom=new JSDOM(html,{url,pretendToBeVisual:true});
   const {window}=dom;
-  if(apiBase){
+  if(apiBase!==undefined){
     const meta=window.document.querySelector('meta[name="caloria-photo-api"]')||window.document.createElement('meta');
     meta.name='caloria-photo-api';meta.content=apiBase;window.document.head.append(meta);
   }
@@ -217,7 +217,7 @@ test('a failed request retains the photo and a single explicit retry can recover
 });
 
 test('unconfigured public Pages does not issue fake analysis or show a successful estimate',options,async t=>{
-  const app=await mount(t,{url:'https://kst9jpnh68-del.github.io/RowPre/#add-photo'});
+  const app=await mount(t,{url:'https://kst9jpnh68-del.github.io/RowPre/#add-photo',apiBase:''});
   await app.select();
   await pause();await pause();
   assert.equal(app.calls.length,0);
