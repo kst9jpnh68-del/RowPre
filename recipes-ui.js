@@ -1,5 +1,5 @@
-import { FOODS, MEALS } from './nutrition.js?v=20261204';
-import { RECIPES, recipeFor, recipeIngredients, recipeNutrition, recipeWeight } from './recipes.js?v=20261204';
+import { FOODS, MEALS } from './nutrition.js?v=20261204-photo2';
+import { RECIPES, recipeFor, recipeIngredients, recipeNutrition, recipeWeight } from './recipes.js?v=20261204-photo2';
 
 const fmt = (value, digits = 1) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: digits }).format(value);
 const el = (tag, className = '', text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };

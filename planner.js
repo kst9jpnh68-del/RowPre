@@ -12,8 +12,8 @@
  * A chosen 5–15% reduction is an illustrative scenario, not a guideline or
  * a universally adequate prescription. >1,200 kcal does not imply adequacy.
  */
-import { FOODS, MEALS, nutrientsFor, sumNutrition } from './nutrition.js?v=20261204';
-import { recipeFor, recipeIngredients } from './recipes.js?v=20261204';
+import { FOODS, MEALS, nutrientsFor, sumNutrition } from './nutrition.js?v=20261204-photo2';
+import { recipeFor, recipeIngredients } from './recipes.js?v=20261204-photo2';
 
 export const PLANNER_STORAGE_KEY = 'caloria-planner-v1';
 

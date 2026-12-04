@@ -1,5 +1,5 @@
-import { getAppSnapshot } from './app.js?v=20261204';
-import { ACTIVITY_LEVELS, PLANNER_SOURCES, PLANNER_STORAGE_KEY, estimatePlan, buildExampleMenu, sanitizeSavedProfile } from './planner.js?v=20261204';
+import { getAppSnapshot } from './app.js?v=20261204-photo2';
+import { ACTIVITY_LEVELS, PLANNER_SOURCES, PLANNER_STORAGE_KEY, estimatePlan, buildExampleMenu, sanitizeSavedProfile } from './planner.js?v=20261204-photo2';
 
 const $ = id => document.getElementById(id);
 const number = (value, digits = 0) => Number.isFinite(value)

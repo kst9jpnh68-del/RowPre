@@ -1,4 +1,4 @@
-import { FOODS, MEALS, FOOD_SOURCE, localDate, nutrientsFor, sumNutrition, searchFoods, validateEntry } from './nutrition.js?v=20261204';
+import { FOODS, MEALS, FOOD_SOURCE, localDate, nutrientsFor, sumNutrition, searchFoods, validateEntry } from './nutrition.js?v=20261204-photo2';
 
 const STORAGE_KEY = 'caloria-v2';
 const CORE = ['kcal', 'protein', 'fat', 'carbs'];
@@ -126,6 +126,30 @@ export function recipeToDraft(value) {
   return {name:value.name.trim(),items,photo:cleanPhoto(value.photo),...(value.meal!==undefined?{meal:value.meal}:{})};
 }
 
+/** Values returned by photo analysis are for each whole ingredient, never per 100 g. */
+export function photoAnalysisToDraft(value) {
+  if (!record(value) || !Array.isArray(value.items) || value.items.length > 20) throw new TypeError('Не удалось получить полный результат. Попробуй ещё раз.');
+  if (value.food_detected === false || !value.items.length) throw new TypeError('На фото не удалось уверенно определить еду. Сними блюдо целиком при хорошем освещении.');
+  if (typeof value.dish !== 'string' || !value.dish.trim() || value.dish.trim().length > 160) throw new TypeError('Не удалось определить название блюда. Попробуй другое фото.');
+  const items = value.items.map((item,index) => {
+    if (!record(item)) throw new TypeError('Не удалось прочитать результат распознавания.');
+    return cleanIngredient({id:uid(),name:item.name,grams:item.grams,nutrients:{kcal:item.kcal,protein:item.protein,fat:item.fat,carbs:item.carbs,fiber:null,sugar:null,sodium:null},source:'photo',emoji:'🍽️'},index);
+  });
+  const total = sumNutrition(items), grams = items.reduce((sum,item) => sum + item.grams,0);
+  if (grams > 10000 || !finite(value.kcal_low) || !finite(value.kcal_high) || value.kcal_low < 0 || value.kcal_low > total.kcal || value.kcal_high < total.kcal || value.kcal_high > 100000) throw new TypeError('Оценка получилась противоречивой. Попробуй снять блюдо ещё раз.');
+  cleanNutrients(total);
+  return {name:value.dish.trim(),items,estimate:{low:value.kcal_low,high:value.kcal_high,notes:[value.assumptions,value.clarification].filter(text => typeof text === 'string').join(' ').slice(0,2000),modified:false}};
+}
+
+export function photoServiceEndpoints(pageUrl, configuredBase = '') {
+  const page = new URL(pageUrl);
+  if (!configuredBase && page.hostname.endsWith('.github.io')) return null;
+  const base = configuredBase ? new URL(configuredBase) : new URL('./',page);
+  if (base.username || base.password || base.search || base.hash || (configuredBase && base.protocol !== 'https:')) throw new TypeError('Некорректный адрес сервиса распознавания.');
+  if (!base.pathname.endsWith('/')) base.pathname += '/';
+  return {status:new URL('api/status',base).href,analyze:new URL('api/analyze',base).href};
+}
+
 function calendar(dateKey) {
   const [year, month, day] = dateKey.split('-').map(Number);
   const date = new Date(0); date.setFullYear(year, month - 1, day); date.setHours(12, 0, 0, 0);
@@ -145,7 +169,7 @@ function initApp() {
   let recoveryRaw = null;
   let selectedDate = localDate();
   let currentPage = 'home';
-  let currentMethod = 'products';
+  let currentMethod = 'photo';
   let selectedMeal = MEALS[new Date().getHours() < 11 ? 0 : new Date().getHours() < 16 ? 1 : 2].id;
   let selectedFood = null;
   let allFoodsShown = false;
@@ -154,6 +178,9 @@ function initApp() {
   let pendingImport = null;
   let undoAction = null, toastTimer = null;
   let analysisAvailable = false, analysisController = null, photoVersion = 0;
+  let analysisReadiness = 'checking', analysisStatusTask = null, photoPreparing = false;
+  let photoApi = null;
+  try { photoApi = photoServiceEndpoints(location.href,document.querySelector('meta[name="caloria-photo-api"]')?.content.trim() || ''); } catch { analysisReadiness = 'unavailable'; }
   let storageWarningMessage = '';
 
   function warning(message) {
@@ -232,7 +259,7 @@ function initApp() {
     currentPage = $(`page-${requested}`)?.classList.contains('page') ? requested : 'home';
     if (hash === 'add-photo') setMethod('photo');
     document.querySelectorAll('.page').forEach(page => { page.hidden = page.id !== `page-${currentPage}`; });
-    document.querySelectorAll('[data-page]').forEach(button => { const active = button.dataset.page === currentPage; button.classList.toggle('active',active); if (active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current'); });
+    document.querySelectorAll('[data-page]').forEach(button => { const target = button.dataset.page === 'add-photo' ? 'add' : button.dataset.page; const active = target === currentPage; button.classList.toggle('active',active); if (active) button.setAttribute('aria-current','page'); else button.removeAttribute('aria-current'); });
     renderData(); if (currentPage === 'profile') renderProfile(); if (currentPage === 'add') { renderDraft(); renderFoods(); }
     try { if (currentPage === 'home') window.Telegram?.WebApp?.BackButton?.hide(); else window.Telegram?.WebApp?.BackButton?.show(); } catch {}
     window.scrollTo({top:0,behavior:'auto'}); $('main').focus({preventScroll:true});
@@ -241,7 +268,7 @@ function initApp() {
     const pageButton = event.target.closest('[data-page]');
     if (pageButton) { event.preventDefault(); navigate(pageButton.dataset.page); return; }
     const addButton = event.target.closest('[data-add]');
-    if (addButton) { event.preventDefault(); navigate('add',{meal:addButton.dataset.add}); }
+    if (addButton) { event.preventDefault(); navigate(draft.items.length ? 'add' : 'add-photo',{meal:addButton.dataset.add}); }
   });
   window.addEventListener('hashchange', route);
   window.addEventListener('caloria:navigate', event => { if (record(event.detail) && typeof event.detail.page === 'string') navigate(event.detail.page); });
@@ -261,7 +288,7 @@ function initApp() {
         photo=await preparePhoto(new File([bytes],'recipe.jpg',{type:prefix.slice(5,prefix.indexOf(';'))}));
       }
       if((draft.items.length||draft.photo)&&!window.confirm('Заменить текущий состав блюда?'))return;
-      photoVersion++;analysisController?.abort();
+      stopPhotoAnalysis();
       if(recipe.meal)selectedMeal=recipe.meal;
       draft={items:recipe.items,photo,estimate:null};$('dish-name').value=recipe.name;$('photo-context').value='';
       setMethod('products');renderDraft();navigate('add');
@@ -269,18 +296,24 @@ function initApp() {
       window.dispatchEvent(new CustomEvent('caloria:recipe-prepared',{detail:{success:true}}));
     }catch(error){toast(error.message||'Не удалось добавить рецепт.');}
   });
-  $('home-photo-button').addEventListener('click', () => navigate('add-photo'));
+  function choosePhoto(camera = false) {
+    navigate('add-photo');
+    (camera ? $('meal-camera') : $('meal-photo'))?.click();
+  }
+  $('home-photo-button').addEventListener('click', () => choosePhoto(true));
+  $('home-gallery-button')?.addEventListener('click', () => choosePhoto(false));
+  $('take-photo')?.addEventListener('click', () => choosePhoto(true));
 
   function nutrientSummary(target, nutrients, empty = false) {
     target.replaceChildren();
-    for (const [key,label] of [['protein','Б'],['fat','Ж'],['carbs','У']]) {
+    for (const [key,label] of [['protein','Белки'],['fat','Жиры'],['carbs','Углеводы']]) {
       const span = element('span'); span.append(document.createTextNode(`${label} `),element('b','',empty ? '—' : fmt(nutrients[key])),document.createTextNode(' г')); target.append(span);
     }
   }
   function renderHome() {
     const entries = state.entries.filter(entry => entry.date === selectedDate);
     const total = sumNutrition(entries);
-    $('greeting').textContent = state.settings.name ? `${state.settings.name.toLocaleUpperCase('ru-RU')}, ТВОЙ ДЕНЬ В CALORIA` : 'ПРОСТО. ВКУСНО. В ТВОЁМ РИТМЕ.';
+    $('greeting').textContent = state.settings.name ? `${state.settings.name.toLocaleUpperCase('ru-RU')}, ТВОЙ ДЕНЬ В CALORIA` : 'ТВОЙ ДНЕВНИК ПИТАНИЯ';
     $('home-kcal').textContent = fmt(total.kcal,0);
     for (const key of ['protein','fat','carbs']) $(`home-${key}`).textContent = fmt(total[key]);
     const goal = state.settings.calorieGoal;
@@ -335,8 +368,11 @@ function initApp() {
   function setMethod(method) {
     if (!['products','manual','photo'].includes(method)) return;
     currentMethod = method;
+    $('page-add').dataset.method = method;
     for (const item of ['products','manual','photo']) { $(`method-${item}`).hidden = item !== method; $(`tab-${item}`).classList.toggle('active',item === method); $(`tab-${item}`).setAttribute('aria-selected',String(item === method)); }
+    if ($('photo-ingredients-details')) $('photo-ingredients-details').open = method !== 'photo';
     if (method === 'products') renderFoods();
+    renderDraftTotals();
   }
   document.querySelectorAll('[data-method]').forEach(button => button.addEventListener('click',() => setMethod(button.dataset.method)));
   $('photo-add-products').addEventListener('click',() => setMethod('products'));
@@ -360,7 +396,10 @@ function initApp() {
   }
   $('portion-grams').addEventListener('input',renderPortion);
   document.querySelectorAll('[data-grams]').forEach(button => button.addEventListener('click',() => { $('portion-grams').value = button.dataset.grams; renderPortion(); }));
-  function markDraftModified() { if (draft.estimate) draft.estimate.modified = true; }
+  function markDraftModified() {
+    if (analysisController || photoPreparing) { stopPhotoAnalysis(); photoStatus('Распознавание остановлено: ты изменил блюдо. Можно запустить его снова.'); renderPhoto(); }
+    if (draft.estimate) draft.estimate.modified = true;
+  }
   function addIngredient(item) {
     if (draft.items.length >= 50) { toast('В одном блюде можно сохранить до 50 ингредиентов.'); return false; }
     const totalGrams = draft.items.reduce((sum,value) => sum + value.grams,0) + item.grams;
@@ -394,13 +433,20 @@ function initApp() {
   function renderDraftTotals() {
     const present = draft.items.length > 0, total = sumNutrition(draft.items), grams = draft.items.reduce((sum,item) => sum + item.grams,0);
     $('draft-empty').hidden = present; $('draft-totals').hidden = !present; $('draft-count').textContent = draft.items.length;
+    if ($('draft-empty-title')) $('draft-empty-title').textContent = currentMethod === 'photo' ? (analysisController ? 'Распознаём твоё блюдо' : 'Здесь появится результат') : 'Добавь продукты в блюдо';
+    if ($('draft-empty-description')) $('draft-empty-description').textContent = currentMethod === 'photo' ? 'Название, калории, белки, жиры и углеводы — вместе на одном экране.' : 'Найди продукт или введи данные с упаковки. Укажи только съеденную порцию.';
+    if ($('photo-ingredients-details')) $('photo-ingredients-details').hidden = !present;
     $('draft-grams').textContent = fmt(grams); $('draft-kcal').textContent = fmt(total.kcal,0);
     for (const key of ['protein','fat','carbs']) $(`draft-${key}`).textContent = fmt(total[key]);
     const estimate = draft.estimate; $('analysis-estimate').hidden = !estimate;
     if (estimate) $('analysis-estimate').textContent = estimate.modified ? 'Состав или порция изменены. Калории пересчитаны по указанным ингредиентам; исходная оценка фото приблизительна.' : `Приблизительно ${fmt(estimate.low,0)}–${fmt(estimate.high,0)} ккал. ${estimate.notes}`;
+    if ($('photo-result-summary')) { $('photo-result-summary').hidden = !estimate; $('photo-result-summary').textContent = 'Блюдо определено по фото. Порция и БЖУ — приблизительная оценка. Если всё верно, просто сохрани.'; }
+    if ($('photo-portion-wrap')) $('photo-portion-wrap').hidden = !estimate;
+    if ($('photo-portion') && document.activeElement !== $('photo-portion')) $('photo-portion').value = formNumber(grams);
     let invalid = [...$('draft-items').querySelectorAll('input')].some(input => !input.validity.valid || input.value === '');
+    if (estimate && $('photo-portion') && (!$('photo-portion').validity.valid || !$('photo-portion').value)) invalid = true;
     try { cleanNutrients(total); } catch { invalid = true; }
-    $('save-meal').disabled = !present || invalid || grams > 10000;
+    $('save-meal').disabled = !present || invalid || grams > 10000 || Boolean(analysisController) || photoPreparing;
   }
   function renderDraft() {
     $('draft-items').replaceChildren();
@@ -408,7 +454,7 @@ function initApp() {
       const row = element('div','draft-item'); const info = element('div','draft-item-info');
       info.append(element('strong','',item.name),element('small','',`${fmt(item.nutrients.kcal,0)} ккал`));
       const controls = element('div','draft-item-controls'); const weight = element('label','ingredient-weight');
-      const input = element('input'); input.type='number'; input.min='0.1'; input.max='10000'; input.step='0.1'; input.inputMode='decimal'; input.value=formNumber(item.grams); input.setAttribute('aria-label',`Вес ${item.name}, граммы`);
+      const input = element('input'); input.type='number'; input.min='0.1'; input.max='10000'; input.step='any'; input.inputMode='decimal'; input.value=formNumber(item.grams); input.setAttribute('aria-label',`Вес ${item.name}, граммы`);
       input.addEventListener('input',() => {
         input.setCustomValidity('');
         const grams = Number(input.value);
@@ -428,9 +474,11 @@ function initApp() {
     renderDraftTotals(); renderPhoto();
   }
   function captureDraft() { return { items:copy(draft.items), photo:draft.photo, estimate:draft.estimate ? {...draft.estimate}:null, name:$('dish-name').value }; }
-  function resetDraft() { draft={items:[],photo:null,estimate:null}; $('dish-name').value=''; $('photo-context').value=''; photoVersion++; analysisController?.abort(); renderDraft(); }
+  function resetDraft() { stopPhotoAnalysis(); draft={items:[],photo:null,estimate:null}; $('dish-name').value=''; $('photo-context').value=''; $('photo-portion')?.setCustomValidity(''); photoStatus(''); renderDraft(); }
   $('clear-draft').addEventListener('click',() => { const previous=captureDraft(); resetDraft(); toast('Блюдо очищено.',() => { draft={items:previous.items,photo:previous.photo,estimate:previous.estimate}; $('dish-name').value=previous.name; renderDraft(); toast('Состав блюда восстановлен.'); }); });
   $('save-meal').addEventListener('click',() => {
+    if (analysisController || photoPreparing) return;
+    if (draft.estimate && $('photo-portion') && !$('photo-portion').reportValidity()) return;
     for (const input of $('draft-items').querySelectorAll('input')) if (!input.reportValidity() || input.value === '') return;
     if (!draft.items.length) return;
     if (state.entries.length >= MAX_ENTRIES) { toast('В дневнике уже 5 000 записей. Сохрани резервную копию перед удалением старых записей.'); return; }
@@ -442,6 +490,20 @@ function initApp() {
     const next=copy(state); next.entries.push(entry);
     if (commit(next,'Блюдо сохранено в дневник.',() => { const restored=copy(state); restored.entries=restored.entries.filter(item=>item.id!==entry.id); commit(restored,'Добавление блюда отменено.'); })) { resetDraft(); navigate('diary'); }
   });
+
+  $('photo-portion')?.addEventListener('input',event => {
+    const input=event.target; input.setCustomValidity('');
+    const grams=Number(input.value), previous=draft.items.reduce((sum,item)=>sum+item.grams,0);
+    if (!draft.estimate || !previous || !input.value || !input.validity.valid) { renderDraftTotals(); return; }
+    try {
+      const ratio=grams/previous;
+      const items=draft.items.map(item=>({...item,grams:item.grams*ratio,nutrients:scaleNutrients(item.nutrients,ratio)}));
+      if (items.some(item=>item.grams<0.1)) throw new TypeError('Для такой маленькой порции удобнее уточнить вес ингредиентов отдельно.');
+      cleanNutrients(sumNutrition(items));
+      markDraftModified(); draft.items=items; renderDraft();
+    } catch (error) { input.setCustomValidity(error.message); renderDraftTotals(); }
+  });
+  $('photo-portion')?.addEventListener('change',event => event.target.reportValidity());
 
   async function preparePhoto(file) {
     if (!file || file.size === 0 || file.size > 12*1024*1024) throw new Error('Выбери фото размером до 12 МБ.');
@@ -465,47 +527,110 @@ function initApp() {
     } finally {clearTimeout(timer);URL.revokeObjectURL(objectUrl);}
   }
   function photoStatus(text,error=false) { $('photo-status').textContent=text; $('photo-status').classList.toggle('error',error); }
+  function stopPhotoAnalysis() {
+    photoVersion++;
+    analysisController?.abort(); analysisController=null; photoPreparing=false;
+    return photoVersion;
+  }
   function renderPhoto() {
-    const photo=draft.photo; $('photo-drop').hidden=Boolean(photo); $('photo-preview-wrap').hidden=!photo;
+    const photo=draft.photo, busy=Boolean(analysisController)||photoPreparing;
+    $('photo-drop').hidden=Boolean(photo); $('photo-preview-wrap').hidden=!photo;
     if(photo)$('meal-photo-preview').src=photo.preview;else $('meal-photo-preview').removeAttribute('src');
-    $('analyze-photo').hidden=!analysisAvailable; $('analyze-photo').disabled=!photo||Boolean(analysisController);
-    $('photo-analysis-info').querySelector('p').textContent=analysisAvailable?'Сервис оценит состав и порцию приблизительно. Перед сохранением проверь ингредиенты и их вес. Фото отправится на сервер только после нажатия кнопки анализа.':'Фото можно сохранить в дневнике. Чтобы посчитать калории, добавь продукты и их вес. Автоматическое распознавание ещё не подключено.';
+    $('analyze-photo').hidden=!photo||busy;
+    $('analyze-photo').disabled=busy;
+    $('analyze-photo').textContent=analysisAvailable ? (draft.estimate ? 'Пересчитать по фото' : 'Повторить распознавание') : 'Проверить подключение';
+    const message=analysisReadiness==='checking' ? 'Проверяем доступность распознавания…' : analysisAvailable ? 'Caloria сама определит блюдо и рассчитает калории, белки, жиры и углеводы. Вес порции можно уточнить после результата.' : 'Автораспознавание ещё не подключено. Фото остаётся на устройстве; готового расчёта по нему пока не будет.';
+    $('photo-analysis-info').querySelector('p').textContent=message;
+    if($('home-photo-caption'))$('home-photo-caption').textContent=analysisAvailable?'Сфотографируй — Caloria сама определит блюдо и оценит калории и БЖУ. Фото отправится на распознавание автоматически.':'Распознавание блюда и БЖУ по фото. Сервис пока не подключён.';
+    if($('photo-privacy-note'))$('photo-privacy-note').textContent=analysisAvailable ? 'Выбранное фото автоматически отправится сервису распознавания. Результат — оценка, которую можно поправить.' : 'Пока распознавание не подключено, фото никуда не отправляется.';
+    if($('photo-analysis-progress')){
+      $('photo-analysis-progress').hidden=!busy;
+      $('photo-analysis-progress').setAttribute('aria-busy',String(busy));
+      const progressText=photoPreparing ? (photo&&analysisReadiness==='checking'?'Подключаем распознавание…':'Подготавливаем фото…') : 'Определяем блюдо и считаем калории и БЖУ…';
+      const progressTitle=$('photo-analysis-progress').querySelector('strong');
+      if(progressTitle)progressTitle.textContent=progressText;else $('photo-analysis-progress').textContent=progressText;
+    }
+    $('photo-add-products').hidden=busy;
+    if($('photo-context-details'))$('photo-context-details').hidden=!photo||!analysisAvailable||busy;
+    if($('dish-summary'))$('dish-summary').setAttribute('aria-busy',String(busy));
+    renderDraftTotals();
   }
-  $('meal-photo').addEventListener('change',async event=>{
-    const file=event.target.files?.[0];if(!file)return;
-    const version=++photoVersion;analysisController?.abort();photoStatus('Подготавливаем фото…');
-    try {const photo=await preparePhoto(file);if(version!==photoVersion)return;draft.photo=photo;photoStatus('Фото добавлено. Теперь укажи продукты и порции.');renderPhoto();}
-    catch(error){if(version===photoVersion)photoStatus(error.message,true);}
-    finally{event.target.value='';}
+  async function checkAnalysisStatus(force=false) {
+    if(analysisStatusTask && (analysisReadiness==='checking'||!force))return analysisStatusTask;
+    analysisReadiness='checking';renderPhoto();
+    analysisStatusTask=(async()=>{
+      analysisAvailable=false;
+      if(!photoApi){analysisReadiness='unavailable';renderPhoto();return false;}
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
+      try{
+        const response=await fetch(photoApi.status,{signal:controller.signal,cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});
+        if(response.ok&&response.headers.get('content-type')?.includes('application/json')){
+          const data=await response.json();analysisAvailable=data?.analysisAvailable===true;
+        }
+      }catch{}finally{clearTimeout(timer);analysisReadiness=analysisAvailable?'ready':'unavailable';renderPhoto();}
+      return analysisAvailable;
+    })();
+    return analysisStatusTask;
+  }
+  async function acceptPhoto(event) {
+    const input=event.target,file=input.files?.[0];if(!file)return;
+    if(draft.items.length&&!window.confirm('Заменить текущее блюдо новым фото?')){input.value='';return;}
+    const version=stopPhotoAnalysis();photoPreparing=true;photoStatus('');renderPhoto();
+    try{
+      const photo=await preparePhoto(file);if(version!==photoVersion)return;
+      draft={items:[],photo,estimate:null};$('dish-name').value='';$('photo-context').value='';
+      $('photo-portion')?.setCustomValidity('');
+      setMethod('photo');renderDraft();
+      photoStatus('Проверяем распознавание…');
+      const available=await checkAnalysisStatus();if(version!==photoVersion)return;
+      photoPreparing=false;
+      if(available)await analyzePhoto({automatic:true});
+      else photoStatus('Фото открыто. Автораспознавание пока недоступно — калории и БЖУ ещё не рассчитаны.');
+    }catch(error){if(version===photoVersion)photoStatus(error.message,true);}
+    finally{input.value='';if(version===photoVersion){photoPreparing=false;renderPhoto();}}
+  }
+  $('meal-photo').addEventListener('change',acceptPhoto);
+  $('meal-camera')?.addEventListener('change',acceptPhoto);
+  $('remove-photo').addEventListener('click',()=>{
+    stopPhotoAnalysis();draft.photo=null;renderPhoto();
+    photoStatus(draft.items.length?'Фото удалено. Рассчитанное блюдо осталось в форме.':'Фото удалено. Можно сделать новый снимок.');
   });
-  $('remove-photo').addEventListener('click',()=>{photoVersion++;analysisController?.abort();draft.photo=null;renderPhoto();photoStatus('Фото удалено. Состав блюда сохранён.');});
-  async function checkAnalysisStatus() {
-    if(location.hostname.endsWith('.github.io')){renderPhoto();return;}
-    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),4500);
-    try{const response=await fetch(new URL('./api/status',location.href),{signal:controller.signal,cache:'no-store'});if(response.ok&&response.headers.get('content-type')?.includes('application/json')){const data=await response.json();analysisAvailable=data?.analysisAvailable===true;}}
-    catch{}finally{clearTimeout(timer);renderPhoto();}
-  }
-  $('analyze-photo').addEventListener('click',async()=>{
-    if(!analysisAvailable||!draft.photo||analysisController)return;
-    if(draft.items.length&&!window.confirm('Заменить текущий состав блюда результатом анализа фото?'))return;
-    const version=photoVersion,controller=new AbortController();analysisController=controller;renderPhoto();photoStatus('Определяем состав. Обычно это занимает несколько секунд…');
+  async function analyzePhoto({automatic=false}={}) {
+    if(!analysisAvailable||!draft.photo||analysisController||photoPreparing)return;
+    if(draft.items.length&&!automatic&&!window.confirm('Обновить расчёт блюда по этому фото?'))return;
+    const version=photoVersion,controller=new AbortController();analysisController=controller;
+    renderPhoto();photoStatus('');
     const timer=setTimeout(()=>controller.abort(),45000);
     try{
-      const form=new FormData();form.append('photo',draft.photo.blob,'meal.jpg');form.append('context',$('photo-context').value.slice(0,500));
-      const response=await fetch(new URL('./api/analyze',location.href),{method:'POST',headers:{'X-Telegram-Init-Data':window.Telegram?.WebApp?.initData||''},body:form,signal:controller.signal});
-      if(!response.headers.get('content-type')?.includes('application/json'))throw new Error('Сервис фотоанализа сейчас недоступен. Добавь продукты вручную.');
-      const data=await response.json();if(!response.ok)throw new Error(typeof data.error==='string'?data.error.slice(0,500):'Не удалось проанализировать фото.');
-      if(!record(data)||!Array.isArray(data.items)||data.items.length>20)throw new Error('Сервис вернул неполные данные. Укажи продукты вручную.');
-      if(!data.items.length)throw new Error('Еда не распознана. Попробуй более чёткое фото или добавь продукты вручную.');
-      const items=data.items.map((item,index)=>cleanIngredient({id:uid(),name:item.name,grams:item.grams,nutrients:{kcal:item.kcal,protein:item.protein,fat:item.fat,carbs:item.carbs,fiber:null,sugar:null,sodium:null},source:'photo',emoji:'🍽️'},index));
-      const total=sumNutrition(items),grams=items.reduce((sum,item)=>sum+item.grams,0);
-      if(grams>10000||!finite(data.kcal_low)||!finite(data.kcal_high)||data.kcal_low<0||data.kcal_low>total.kcal||data.kcal_high<total.kcal||data.kcal_high>100000)throw new Error('Оценка получилась противоречивой. Добавь продукты вручную.');
-      cleanNutrients(total);if(version!==photoVersion)return;
-      draft.items=items;draft.estimate={low:data.kcal_low,high:data.kcal_high,notes:[data.assumptions,data.clarification].filter(value=>typeof value==='string').join(' ').slice(0,2000),modified:false};
-      if(typeof data.dish==='string')$('dish-name').value=data.dish.trim().slice(0,160);
-      renderDraft();photoStatus('Приблизительная оценка готова. Проверь состав и вес, затем сохрани блюдо.');
-    }catch(error){if(version===photoVersion)photoStatus(error.name==='AbortError'?'Анализ остановлен. Можно повторить запрос или добавить продукты вручную.':error.message,true);}
-    finally{clearTimeout(timer);if(analysisController===controller)analysisController=null;renderPhoto();}
+      const form=new FormData();form.append('photo',draft.photo.blob,'meal.jpg');
+      const context=$('photo-context').value.trim().slice(0,500);if(context)form.append('context',context);
+      const response=await fetch(photoApi.analyze,{method:'POST',headers:{'X-Telegram-Init-Data':window.Telegram?.WebApp?.initData||''},body:form,signal:controller.signal,credentials:'omit',referrerPolicy:'no-referrer'});
+      if(!response.headers.get('content-type')?.includes('application/json'))throw new Error('Сервис распознавания сейчас не отвечает. Фото сохранено в форме — попробуй ещё раз.');
+      const data=await response.json();
+      if(!response.ok)throw new Error(typeof data.error==='string'?data.error.slice(0,500):'Не удалось распознать блюдо. Попробуй ещё раз.');
+      const result=photoAnalysisToDraft(data);if(version!==photoVersion)return;
+      draft.items=result.items;draft.estimate=result.estimate;$('dish-name').value=result.name;
+      $('photo-portion')?.setCustomValidity('');
+      if($('photo-ingredients-details'))$('photo-ingredients-details').open=false;
+      renderDraft();photoStatus('Готово. Название, калории и БЖУ определены. Можно сразу сохранить блюдо.');
+      if(currentPage==='add'&&currentMethod==='photo'){
+        $('dish-summary')?.focus({preventScroll:true});
+        $('dish-summary')?.scrollIntoView?.({behavior:window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'});
+      }
+    }catch(error){
+      if(version===photoVersion)photoStatus(error.name==='AbortError'?'Распознавание заняло слишком много времени. Фото осталось в форме — нажми «Повторить распознавание».':error.message,true);
+    }finally{
+      clearTimeout(timer);if(analysisController===controller)analysisController=null;renderPhoto();
+    }
+  }
+  $('analyze-photo').addEventListener('click',async()=>{
+    if(analysisController||photoPreparing)return;
+    if(!analysisAvailable){
+      photoStatus('Проверяем подключение…');
+      const available=await checkAnalysisStatus(true);
+      if(!available){photoStatus('Сервис распознавания ещё не подключён. Фото осталось в форме.');return;}
+    }
+    await analyzePhoto();
   });
 
   function entryCard(entry) {
@@ -590,7 +715,7 @@ function initApp() {
 
   function renderData(){for(const id of ['home-date-input','add-date','diary-date'])$(id).value=selectedDate;$('home-date-label').textContent=dateLabel(selectedDate);$('diary-date-label').textContent=dateLabel(selectedDate,true);renderHome();renderDiary();renderStats();renderMealChips();}
   try{const tg=window.Telegram?.WebApp;tg?.ready();tg?.expand();if(tg?.isVersionAtLeast?.('6.1')){tg.setHeaderColor?.('#f3f6f2');tg.setBackgroundColor?.('#f3f6f2');}tg?.BackButton?.onClick(()=>{const dialog=document.querySelector('dialog[open]');if(dialog)closeDialog(dialog.id);else navigate('home');});}catch{}
-  route();renderDraft();renderProfile();snapshotChanged();checkAnalysisStatus();
+  setMethod(currentMethod);route();renderDraft();renderProfile();snapshotChanged();checkAnalysisStatus();
 }
 
 if (typeof document !== 'undefined') initApp();

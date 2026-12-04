@@ -490,3 +490,98 @@ input,textarea,select,.compact-date input,.search-field input { font-size:1rem; 
 .planner-metric>small,.planner-food-amount,.planner-number>span,.planner-summary,.planner-source-list,.planner-method>p,.planner-cta p { color:#65765d; }
 .recipe-card-description,.recipe-card-footer,.recipe-detail-meta,.recipe-nutrient>span,.recipe-nutrient>small,.recipe-servings small,.recipe-allergens { color:#697866; }
 @media (max-width:580px) { .balance-copy .overline { font-size:.75rem; line-height:1.55; }.recipe-detail-meta { font-size:.875rem; }.nav-item { font-size:.875rem; } }
+
+/* A direct path from a meal photo to its result. */
+.photo-first-dashboard>.balance-card { grid-column:1; grid-row:1; }
+.photo-first-dashboard>.scan-feature { grid-column:2; grid-row:1; }
+.scan-feature .photo-feature-copy { min-height:386px; }
+.scan-feature h2 { margin-top:20px; }
+.scan-feature p { color:#405c3c; }
+.home-photo-actions { display:flex; flex-direction:column; align-items:stretch; width:100%; gap:4px; margin-top:auto; }
+.scan-feature .home-photo-actions>.button { margin:0; min-height:50px; padding:13px 10px; font-size:.875rem; }
+.home-photo-actions>.text-button { color:#254a31; background:rgba(255,255,255,.62); font-size:.875rem; min-height:44px; }
+.home-photo-actions>.text-button:hover { background:rgba(255,255,255,.85); }
+.balance-diary-link { justify-content:flex-start; margin:0; }
+.add-page-intro { margin-top:12px; color:#637560; font-size:1rem; line-height:1.6; }
+.photo-method { min-width:0; }
+.photo-capture-intro { text-align:center; padding:4px 0 16px; }
+.photo-capture-icon { display:grid; place-items:center; width:76px; height:76px; border:1px solid #dfead7; border-radius:24px; background:#edf6e3; color:var(--forest); margin:0 auto 18px; }
+.photo-capture-icon>.icon { width:32px; height:32px; stroke-width:1.6; }
+.photo-capture-intro>h2 { font-size:1.45rem; line-height:1.3; margin-bottom:11px; }
+.photo-capture-intro>p { font-size:1rem; color:#657760; line-height:1.65; }
+.photo-privacy-note { color:#65765d; font-size:.875rem; line-height:1.65; margin:0 0 18px; text-align:center; }
+.photo-method>#take-photo { min-height:54px; font-size:1rem; }
+.photo-method>.gallery-drop { display:flex; flex-direction:row; justify-content:center; align-items:center; gap:9px; padding:14px; min-height:52px; border:1px solid #dbe5d3; border-radius:15px; background:#f6f9f2; margin:10px 0 0; }
+.photo-method>.gallery-drop>.icon { width:19px; height:19px; color:#4f7043; }
+.photo-method>.gallery-drop>span { font-size:1rem; color:#3e6036; font-weight:550; }
+.photo-format-note { margin:10px 0 20px; text-align:center; color:#75846c; font-size:.75rem; }
+.photo-method .meal-photo-preview { max-height:360px; border:1px solid var(--line); margin-top:17px; }
+.photo-analysis-progress { display:flex; align-items:center; gap:14px; background:#edf6e4; border:1px solid #d8e8c9; border-radius:17px; padding:17px; margin-top:18px; }
+.photo-analysis-progress strong { font-size:1rem; color:#284b30; }
+.photo-analysis-progress p { margin:4px 0 0; color:#5f7455; font-size:.875rem; line-height:1.6; }
+.analysis-spinner { width:30px; height:30px; flex:none; border:3px solid #c8dcb9; border-top-color:#356342; border-radius:50%; animation:analysis-spin .9s linear infinite; }
+@keyframes analysis-spin { to { transform:rotate(360deg); } }
+.photo-context-details { border-top:1px solid var(--line); margin-top:20px; padding-top:2px; }
+.photo-context-details>summary { color:#49623f; font-size:.875rem; line-height:1.5; padding-right:21px; }
+.photo-context-details .optional { display:block; font-size:.75rem; font-weight:400; margin:2px 0 0; color:#718066; }
+.photo-context-details .photo-context { color:#4c6642; font-size:.875rem; margin-top:4px; }
+.photo-context-details textarea { font-size:1rem; }
+.photo-context-details .fine-print { margin-bottom:10px; }
+.photo-method>#photo-add-products { font-size:.875rem; color:#607359; margin-top:12px; }
+.photo-method #photo-analysis-info { font-size:.875rem; color:#5b704e; }
+.photo-method #photo-status { font-size:.875rem; }
+.result-heading-icon { color:#8ca77a; width:22px; height:22px; }
+.photo-result-summary { color:#577748; background:#edf5e6; border-radius:12px; padding:10px 13px; font-size:.875rem; line-height:1.6; margin-bottom:15px; }
+.dish-summary .dish-name-label { margin-top:4px; font-size:.875rem; }
+.dish-summary .draft-energy { padding-top:18px; padding-bottom:17px; flex-wrap:wrap; }
+.dish-summary .draft-energy strong { font-size:2rem; }
+.dish-summary .result-macros { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:18px; }
+.result-macros>span { display:flex; flex-direction:column; gap:5px; background:#f3f7ed; border-radius:12px; padding:12px 10px; min-width:0; white-space:normal; }
+.result-macros>span>span { color:#617454; font-size:.875rem; }
+.result-macros>span:nth-child(2) { background:#faf5e8; }
+.result-macros>span:nth-child(3) { background:#f2f1f8; }
+.result-macros>span>strong { font-size:1.1rem; color:#3b5630; font-variant-numeric:tabular-nums; white-space:normal; overflow-wrap:anywhere; }
+.result-macros>span>strong>b { color:inherit; font-weight:650; }
+.photo-portion-wrap { background:#f7f9f4; border:1px solid var(--line); border-radius:14px; padding:15px; margin:18px 0; }
+.photo-portion-wrap>label { margin:0; font-size:.875rem; }
+.photo-portion-wrap input { background:#fff; }
+.photo-portion-wrap>.fine-print { margin:8px 0 0; font-size:.875rem; }
+.photo-ingredients-details { border-top:1px solid var(--line); border-bottom:1px solid var(--line); padding:0; margin:20px 0; }
+.photo-ingredients-details>summary { display:flex; align-items:center; gap:9px; padding-right:25px; font-size:.875rem; line-height:1.5; color:#46633b; }
+.photo-ingredients-details .draft-item:last-child { border-bottom:0; }
+.result-meal-meta>h3 { font-size:.875rem; letter-spacing:0; line-height:1.5; margin-bottom:10px; color:#607454; }
+.result-meal-meta .entry-meta { display:flex; flex-wrap:wrap; align-items:center; gap:12px; margin-bottom:0; }
+.result-meal-meta .meal-chips { width:100%; flex:none; justify-content:space-between; gap:3px; }
+.result-meal-meta .meal-chip { font-size:.875rem; padding:10px 7px; }
+.result-meal-meta .compact-date { width:100%; max-width:none; }
+.result-meal-meta .compact-date input { width:100%; text-align:left; font-size:1rem; }
+.nav-add.nav-camera { display:flex; align-items:center; justify-content:center; flex-direction:column; gap:1px; min-height:68px; min-width:64px; border-radius:23px; margin-top:-16px; }
+.nav-camera>.icon { width:24px; height:24px; }
+.nav-camera>span { font-size:.75rem; line-height:1.4; font-weight:550; }
+@media (max-width:850px) {
+  .photo-first-dashboard>.balance-card,.photo-first-dashboard>.scan-feature { grid-column:auto; grid-row:auto; }
+  .scan-feature,.scan-feature .photo-feature-copy { min-height:330px; }
+  .scan-feature .photo-feature-copy { max-width:430px; }
+  .home-photo-actions { max-width:310px; }
+  .balance-copy .balance-diary-link { grid-column:1/-1; grid-row:4; justify-self:start; }
+}
+@media (max-width:580px) {
+  .scan-feature .photo-feature-copy { padding:24px; min-height:365px; }
+  .scan-feature h2 { font-size:1.75rem; line-height:1.2; margin:19px 0 12px; }
+  .scan-feature .white-chip { font-size:.75rem; }
+  .scan-feature .home-photo-actions>.button { font-size:.9375rem; min-height:52px; }
+  .home-photo-actions>.text-button { font-size:.875rem; }
+  .add-page-intro { font-size:1rem; margin-top:10px; }
+  .photo-capture-intro { padding-top:4px; }
+  .photo-capture-intro>h2 { font-size:1.3rem; }
+  .photo-capture-intro>p br { display:none; }
+  .photo-capture-icon { width:65px; height:65px; border-radius:21px; margin-bottom:16px; }
+  .photo-capture-icon>.icon { width:29px; height:29px; }
+  .photo-method .photo-privacy-note { font-size:.875rem; }
+  .photo-method>#take-photo,.photo-method>.gallery-drop>span { font-size:.9375rem; }
+  .result-macros>span { padding:12px 8px; }
+  .result-macros>span>strong { font-size:1.1rem; }
+  .result-macros>span>span { font-size:.8125rem; }
+  .result-meal-meta .meal-chip { font-size:.8125rem; padding:10px 6px; }
+  .nav-add.nav-camera { min-width:60px; min-height:66px; border-radius:22px; }
+}

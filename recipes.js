@@ -1,4 +1,4 @@
-import { FOODS, nutrientsFor, sumNutrition } from './nutrition.js?v=20261204';
+import { FOODS, nutrientsFor, sumNutrition } from './nutrition.js?v=20261204-photo2';
 
 /** Original Caloria recipes. Reference nutrition always comes from the same
  * weighed, edible ingredients used in the diary and example meal planner.
