@@ -1,5 +1,5 @@
-import { FOODS, MEALS } from './nutrition.js?v=20261204-photo2';
-import { RECIPES, recipeFor, recipeIngredients, recipeNutrition, recipeWeight } from './recipes.js?v=20261204-photo2';
+import { FOODS, MEALS, normalizeFoodQuery } from './nutrition.js?v=20261204-catalog1';
+import { RECIPES, recipeFor, recipeIngredients, recipeNutrition, recipeWeight } from './recipes.js?v=20261204-catalog1';
 
 const fmt = (value, digits = 1) => new Intl.NumberFormat('ru-RU', { maximumFractionDigits: digits }).format(value);
 const el = (tag, className = '', text) => { const node = document.createElement(tag); if (className) node.className = className; if (text !== undefined) node.textContent = text; return node; };
@@ -10,8 +10,26 @@ let openedRecipe = null, servings = 1, filter = 'all';
 
 const page = el('section', 'page');
 page.id = 'page-recipes'; page.hidden = true; page.setAttribute('aria-labelledby', 'recipes-title');
-page.innerHTML = `<div class="page-heading"><div><p class="eyebrow">ПРОСТЫЕ ИНГРЕДИЕНТЫ. ВКУСНЫЙ РЕЗУЛЬТАТ.</p><h1 id="recipes-title">Есть с удовольствием</h1></div><button class="button secondary" data-page="plan">Мой план питания</button></div><p class="recipes-intro">Блюда, которые легко повторить. Выбирай порцию, готовь по шагам и сохраняй то, что съел.</p><div class="recipe-filter-row" role="group" aria-label="Рецепты по приёму пищи"></div><div class="recipe-grid" id="recipe-grid"></div><p class="fine-print recipe-catalog-note">КБЖУ рассчитаны по ингредиентам из справочника USDA. Это ориентир: конкретный продукт, его состав и приготовление могут изменить значения.</p>`;
+page.innerHTML = `
+  <div class="page-heading"><h1 id="recipes-title">Рецепты</h1><button class="button secondary" data-page="plan">Мой план питания</button></div>
+  <label class="search-field recipe-search-field">
+    <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+    <input id="recipe-search" type="search" placeholder="Название блюда или ингредиент" aria-label="Найти рецепт по названию или ингредиенту" autocomplete="off">
+  </label>
+  <div class="recipe-filter-row" role="group" aria-label="Фильтры рецептов"></div>
+  <p class="sr-only" id="recipe-count" role="status"></p>
+  <div class="recipe-grid" id="recipe-grid"></div>
+  <p class="fine-print recipe-catalog-note">КБЖУ рассчитаны по ингредиентам из справочника USDA. Это ориентир: конкретный продукт, его состав и приготовление могут изменить значения.</p>`;
 document.getElementById('main').append(page);
+const recipeSearch = page.querySelector('#recipe-search');
+const recipeSearchText = new Map(RECIPES.map(item => {
+  const ingredients = item.ingredients.map(({foodId}) => {
+    const food = foods.get(foodId);
+    return `${food.name} ${food.aliases || ''}`;
+  });
+  return [item.id, normalizeFoodQuery([item.title, ...ingredients].join(' '))];
+}));
+recipeSearch.addEventListener('input', renderList);
 
 const filters = [['all','Все рецепты'],['breakfast','Завтраки'],['lunch','Обеды'],['dinner','Ужины'],['snack','Перекусы'],['vegetarian','Без мяса и рыбы']];
 for (const [id,label] of filters) {
@@ -33,8 +51,24 @@ function card(item) {
 }
 function renderList() {
   page.querySelectorAll('[data-recipe-filter]').forEach(control => { const active = control.dataset.recipeFilter === filter; control.classList.toggle('active',active); control.setAttribute('aria-pressed',String(active)); });
-  const visible = RECIPES.filter(item => filter === 'all' || (filter === 'vegetarian' ? item.vegetarian : item.meal === filter));
-  document.getElementById('recipe-grid').replaceChildren(...visible.map(card));
+  const terms = normalizeFoodQuery(recipeSearch.value).split(' ').filter(Boolean);
+  const visible = RECIPES.filter(item => {
+    const inGroup = filter === 'all' || (filter === 'vegetarian' ? item.vegetarian : item.meal === filter);
+    return inGroup && terms.every(term => recipeSearchText.get(item.id).includes(term));
+  });
+  const grid = document.getElementById('recipe-grid');
+  document.getElementById('recipe-count').textContent = `Найдено рецептов: ${visible.length}`;
+  grid.replaceChildren(...visible.map(card));
+  if (!visible.length) {
+    const empty = el('div', 'empty-state compact');
+    empty.append(el('h3', '', 'Подходящих рецептов пока нет'), button('Показать все рецепты', 'button secondary', () => {
+      recipeSearch.value = '';
+      filter = 'all';
+      renderList();
+      recipeSearch.focus();
+    }));
+    grid.append(empty);
+  }
 }
 
 const homeSection = el('section','home-recipes');

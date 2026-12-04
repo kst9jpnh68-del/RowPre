@@ -189,6 +189,8 @@ details[open]>summary::after { transform:rotate(225deg); top:25px; }
 .search-field:focus-within { outline:2px solid #719a63; outline-offset:2px; }
 .search-field>.icon { width:20px; height:20px; color:#91a181; }
 .search-field input { border:0; background:transparent; margin:0; min-height:50px; padding:10px 0; outline:none!important; border-radius:0; box-shadow:none; }
+.catalog-food-controls { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; margin-top:6px; }
+.catalog-food-controls select { flex:1 1 10rem; width:auto; margin:0; }
 .list-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:22px 0 8px; font-size:.85rem; font-weight:600; }
 .list-heading small { font-size:.75rem; color:#96a18d; font-weight:400; }
 .food-results { margin:0 -8px; }
@@ -403,6 +405,7 @@ form>.button.full { margin-top:23px; }
 .recipes-intro,.page-description { color:#7c8e72; font-size:1rem; line-height:1.75; max-width:650px; margin:-8px 0 25px; }
 .page-description { margin:13px 0 0; }
 .recipe-filter-row { display:flex; flex-wrap:wrap; gap:9px; margin-bottom:26px; }
+.recipe-search-field { max-width:42rem; margin:0 0 16px; }
 .recipe-filter-row .chip { font-size:.875rem; min-height:44px; padding:11px 16px; background:#fff; border:1px solid var(--line); color:#819170; }
 .recipe-filter-row .chip.active { color:#fff; border-color:var(--forest); background:var(--forest); }
 .recipe-filter-row .chip:hover:not(.active) { background:#e9f1df; border-color:#d6e3c9; }

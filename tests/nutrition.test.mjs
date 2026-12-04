@@ -11,7 +11,8 @@ const entry = overrides => ({
 const close = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} != ${expected}`);
 
 test('catalogue has traceable IDs, distinct products and per-100-g nutrients', () => {
-  assert.equal(FOODS.length, 35);
+  assert.ok(FOODS.length >= 85);
+  assert.equal(new Set(FOODS.map(item => item.fdcId)).size, FOODS.length);
   assert.equal(new Set(FOODS.map(item => item.id)).size, FOODS.length);
   assert.equal(MEALS.length, 4);
   assert.match(FOOD_SOURCE.url, /^https:\/\/fdc\.nal\.usda\.gov\//);
@@ -64,6 +65,9 @@ test('search tolerates ё/е, case, punctuation and common food synonyms', () =>
   assert.ok(searchFoods('тёмный шоколад').some(item => item.id === 'chocolate'));
   assert.ok(searchFoods('курица').some(item => item.id === 'chicken'));
   assert.ok(searchFoods('ГРЕЧНЕВАЯ, КАША').some(item => item.id === 'buckwheat'));
+  assert.deepEqual(searchFoods('макароны сухие').map(item => item.id), ['pasta-dry']);
+  assert.deepEqual(searchFoods('паста готовые').map(item => item.id), ['pasta']);
+  assert.deepEqual(searchFoods('картошка сырая').map(item => item.id), ['potato-raw']);
   assert.equal(searchFoods('Несуществующийпродукт').length, 0);
   assert.equal(searchFoods('').length, FOODS.length);
 });

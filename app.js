@@ -1,4 +1,4 @@
-import { FOODS, MEALS, FOOD_SOURCE, localDate, nutrientsFor, sumNutrition, searchFoods, validateEntry } from './nutrition.js?v=20261204-photo2';
+import { FOODS, MEALS, FOOD_SOURCE, localDate, nutrientsFor, sumNutrition, searchFoods, validateEntry } from './nutrition.js?v=20261204-catalog1';
 
 const STORAGE_KEY = 'caloria-v2';
 const CORE = ['kcal', 'protein', 'fat', 'carbs'];
@@ -373,10 +373,14 @@ function initApp() {
 
   function renderFoods() {
     const query = $('food-search').value.trim();
+    const category = allFoodsShown ? $('food-category')?.value : '';
     let foods = searchFoods(query);
+    if (category) foods = foods.filter(food => food.category === category);
     if (!query && !allFoodsShown) { const popular = ['oatmeal','egg','rice','chicken','yogurt','banana','avocado','coffee']; foods = popular.map(id => FOODS.find(food => food.id === id)).filter(Boolean); }
-    $('search-caption').textContent = query ? `Найдено: ${foods.length}` : allFoodsShown ? 'Все продукты' : 'Популярные продукты';
-    $('show-all-foods').hidden = Boolean(query); $('show-all-foods').textContent = allFoodsShown ? 'Показать популярные' : `Показать все продукты · ${FOODS.length}`;
+    $('search-caption').textContent = query || category ? `Найдено: ${foods.length}` : allFoodsShown ? 'Все продукты' : 'Популярные продукты';
+    $('show-all-foods').setAttribute('aria-expanded', String(allFoodsShown));
+    $('show-all-foods').textContent = allFoodsShown ? 'Свернуть каталог' : `Все продукты · ${FOODS.length}`;
+    if ($('food-category')) $('food-category').hidden = !allFoodsShown;
     $('food-results').replaceChildren();
     for (const food of foods) {
       const row = makeButton('','food-row',() => openPortion(food));
@@ -384,10 +388,39 @@ function initApp() {
       const energy = element('span','food-energy'); energy.append(element('strong','',fmt(food.kcal,0)),element('small','','ккал'));
       row.append(element('span','food-emoji',food.emoji), info, energy, icon('plus')); $('food-results').append(row);
     }
-    if (!foods.length) { const empty = element('div','empty-state compact'); empty.append(icon('search'),element('h3','','Пока не нашли такой продукт'),element('p','','Можно добавить данные с упаковки или ввести своё блюдо.'),makeButton('Добавить вручную','button secondary',() => setMethod('manual'))); $('food-results').append(empty); }
+    if (!foods.length) {
+      const empty = element('div', 'empty-state compact');
+      empty.append(
+        icon('search'),
+        element('h3', '', 'Продукты не найдены'),
+        makeButton('Показать все продукты', 'button secondary', () => {
+          $('food-search').value = '';
+          if (foodCategory) foodCategory.value = '';
+          allFoodsShown = true;
+          renderFoods();
+          $('food-search').focus();
+        }),
+        makeButton('Добавить вручную', 'text-button', () => setMethod('manual'))
+      );
+      $('food-results').append(empty);
+    }
+  }
+  const foodCategory = $('food-category');
+  if (foodCategory) {
+    const categories = [...new Set(FOODS.map(food => food.category))].sort((a, b) => a.localeCompare(b, 'ru'));
+    for (const category of categories) {
+      const option = element('option', '', category);
+      option.value = category;
+      foodCategory.append(option);
+    }
+    foodCategory.addEventListener('change', renderFoods);
   }
   $('food-search').addEventListener('input',renderFoods);
-  $('show-all-foods').addEventListener('click',() => { allFoodsShown = !allFoodsShown; renderFoods(); });
+  $('show-all-foods').addEventListener('click', () => {
+    allFoodsShown = !allFoodsShown;
+    if (!allFoodsShown && foodCategory) foodCategory.value = '';
+    renderFoods();
+  });
   function setMethod(method) {
     if (!['products','manual','photo'].includes(method)) return;
     currentMethod = method;

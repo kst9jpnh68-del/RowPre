@@ -8,10 +8,10 @@ Caloria is a Russian-language Telegram Mini App for a food diary, ingredient-bas
 ## Included
 
 - Responsive mobile-first interface with Telegram WebApp lifecycle/back-button integration.
-- Separate local diary, four meal categories, dates, water, editing, undo, and seven-day statistics.
+- Separate local diary, four meal categories, dates, water in adjustable 250 ml steps, editing, undo, and seven-day statistics.
 - Reference calories, protein, fat, carbohydrates, fiber, total sugars, and sodium, calculated from explicit portion weights without rounding intermediate values.
-- 35 traceable USDA reference foods and manual entry from a product label.
-- Ten original recipes, adjustable portions, cooking steps, ingredient preparation notes, and direct preparation of editable diary entries.
+- A searchable USDA food catalogue with category filters, separate dry and cooked weights where available, and manual entry from a product label.
+- Original recipes searchable by dish or ingredient, with adjustable portions, cooking steps and editable diary entries.
 - An approximate adult calorie planner using height, weight, age, activity, and a user-selected goal. No guaranteed outcome or arrival date; the calorie goal is saved only by an explicit action.
 - JSON backup/import with validation and confirmation. Diary and planner profile remain local to the current browser; they do not sync across devices automatically.
 - Photo-first camera/gallery flow: automatic dish identification and calories/protein/fat/carbs when the recognition service is connected. Optional whole-portion correction scales all estimated ingredients; only an explicit save writes to the diary.
