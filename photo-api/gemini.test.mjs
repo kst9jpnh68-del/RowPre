@@ -58,7 +58,10 @@ test('Gemini rejects blocked, truncated, malformed, contradictory and multi-cand
     {candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify({...meal,kcal_high:20})}]}}]},
     {candidates:[]},
     {candidates:[{finishReason:'STOP',content:{parts:[{thought:true,text:'hidden'}]}}]},
-    {candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(meal)}]}}},{finishReason:'STOP',content:{parts:[]}}]},
+    {candidates:[
+      {finishReason:'STOP',content:{parts:[{text:JSON.stringify(meal)}]}},
+      {finishReason:'STOP',content:{parts:[]}}
+    ]},
   ]) await assert.rejects(()=>callVision(jpeg,'',{GEMINI_API_KEY:GEMINI_KEY},config,async()=>response(payload)));
   await assert.rejects(()=>callVision(jpeg,'',{GEMINI_API_KEY:GEMINI_KEY},config,async()=>response({error:{message:'do not expose'}} ,401)));
 });
