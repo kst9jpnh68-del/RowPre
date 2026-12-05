@@ -7,8 +7,9 @@ The normal flow needs only a photograph: the model identifies the dish and visib
 ## Runtime contract
 
 - Entrypoint: `worker.mjs`, default export `{ fetch }`.
-- `CALORIA_VISION_PROVIDER`: `openai` or `yandex`. Omission defaults to `openai` for existing deployments; an empty or unknown value fails closed. Credentials never select the provider automatically, and errors never cause a switch to another provider.
+- `CALORIA_VISION_PROVIDER`: `openai`, `yandex` or `gemini`. Omission defaults to `openai` for existing deployments; an empty or unknown value fails closed. Credentials never select the provider automatically, and errors never cause a switch to another provider.
 - With `openai`: required server secret `OPENAI_API_KEY`; optional `VISION_MODEL` defaults to `gpt-4.1-mini`. Existing OpenAI configuration remains compatible.
+- With `gemini`: required server secret `GEMINI_API_KEY`; optional `GEMINI_MODEL` defaults to `gemini-2.5-flash`. Google AI Studio keys are created by the Google account owner and saved only in the server's secret settings; never put the key into GitHub Pages HTML, browser localStorage or a Telegram chat. Google AI Studio may offer free-tier usage with model and rate limits; usage and data handling depend on the account's plan. This repository change alone neither creates a Google account/key nor deploys/reconfigures the running Sites service.
 - With `yandex`: required server secret `YANDEX_API_KEY` and server setting `YANDEX_FOLDER_ID`; optional `YANDEX_VISION_MODEL` defaults to `qwen3.6-35b-a3b`. Supply the API key's secret value, not its ID. The model URI is built as `gpt://<YANDEX_FOLDER_ID>/<YANDEX_VISION_MODEL>`; do not enter a full URI in either setting.
 - Only the selected provider's credentials and model settings are checked. API keys must contain 20–4096 visible ASCII characters after trimming; folder IDs must be a single lowercase identifier of 2–64 letters, digits or hyphens, beginning with a letter; model names accept 1–100 ASCII letters, digits, dots, underscores or hyphens. These are local configuration checks, not proof that the key, folder or model is valid at the provider.
 - Required binding: migrated **D1 database named `DB`**. Apply `migrations/0001_photo_quota.sql` through the host's schema-migration workflow before enabling traffic. This migration contains only the quota table and index, with no seed/marker rows. For a Sites Vinext host, declare the equivalent table/index in its Drizzle schema and use the generated migration. Never execute migrations during a request.
@@ -130,3 +131,18 @@ Production acceptance still requires deployment, secure API connection, then a r
 - [Yandex disable request-content logging](https://aistudio.yandex.ru/ru/docs/ai-studio/operations/disable-logging)
 - [Yandex account, billing and API setup](https://aistudio.yandex.ru/ru/docs/ai-studio/quickstart/)
 - [Yandex AI Studio usage pricing](https://aistudio.yandex.ru/ru/docs/ai-studio/pricing)
+
+## Google Gemini setup (prepared, not yet enabled)
+
+1. The account owner signs in at [Google AI Studio API keys](https://aistudio.google.com/api-keys), accepts any required terms and creates a key. An AI assistant cannot substitute for Google login/verification. Never share keys in chat or commit them to the repository.
+2. In the actual hosted backend, set `CALORIA_VISION_PROVIDER=gemini` and securely set `GEMINI_API_KEY`; `GEMINI_MODEL=gemini-2.5-flash` is optional. Remove the unused Yandex/OpenAI keys from that backend when appropriate, without affecting unrelated services. Preserve the existing D1 `DB` binding and Telegram Ed25519 verification.
+3. Keep `CALORIA_ANALYSIS_ENABLED=false` until the backend is deployed with the new Gemini code, the key is configured, and the project's usage limits/billing settings are reviewed. Turn it on only after a controlled end-to-end test is authorized. The quota table limits requests but is **not** a monetary spending cap.
+4. Check `GET /api/status` (it only verifies configuration), then test one actual food photo within Telegram and confirm the values reflect a genuine provider response. If Google rejects access, retain the unavailable state; never invent a result or silently fall back to another provider.
+
+Gemini's native REST `generateContent` endpoint is fixed to `https://generativelanguage.googleapis.com/v1beta/models/<model>:generateContent`. It receives a JPEG as Base64 `inlineData`, text instructions, and a `generationConfig` specifying JSON Schema. The server validates the returned nutrition JSON, requires exactly one completed candidate, and never includes the key in the response. The endpoint is not called until the server configuration and authenticated Telegram request pass all checks.
+
+Google's [Gemini API guide](https://ai.google.dev/gemini-api/docs/get-started), [structured output documentation](https://ai.google.dev/gemini-api/docs/structured-output) and [pricing](https://ai.google.dev/gemini-api/docs/pricing) explain the contract, free-tier limits, billing and possible use of free-tier content to improve Google products.
+
+```sh
+node --test photo-api/gemini.test.mjs
+```
