@@ -205,6 +205,13 @@ function visionConfigFor(env) {
       || typeof model !== 'string' || !/^[a-zA-Z0-9._-]{1,100}$/.test(model)) return null;
     return { provider, folderId, model: `gpt://${folderId}/${model}` };
   }
+  if (provider === 'gemini') {
+    const model = env.GEMINI_MODEL === undefined || env.GEMINI_MODEL === '' ? 'gemini-2.5-flash' : env.GEMINI_MODEL;
+    // The model identifier is a single path component, never a URL or endpoint.
+    if (!validApiKey(env.GEMINI_API_KEY) || typeof model !== 'string'
+      || !/^gemini-[a-zA-Z0-9._-]{1,90}$/.test(model)) return null;
+    return { provider, model };
+  }
   return null;
 }
 
@@ -272,7 +279,47 @@ function dataUrl(bytes) {
   return `data:image/jpeg;base64,${btoa(binary)}`;
 }
 
+/** Google Gemini's REST API uses a different response envelope from Responses API. */
+async function callGeminiVision(jpeg, context, env, config, fetchImpl) {
+  const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 35000);
+  try {
+    const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + config.model + ':generateContent';
+    const prompt = context
+      ? 'Самостоятельно определи блюдо и оцени его порцию по фото. Необязательное уточнение: ' + context
+      : 'Самостоятельно определи блюдо, видимые ингредиенты и их примерный вес. Рассчитай калории, белки, жиры и углеводы для этой порции.';
+    const imageBase64 = dataUrl(jpeg).slice('data:image/jpeg;base64,'.length);
+    const response = await fetchImpl(endpoint, {
+      method: 'POST', redirect: 'error', signal: controller.signal,
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY.trim() },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        contents: [{ role: 'user', parts: [
+          { text: prompt },
+          { inlineData: { mimeType: 'image/jpeg', data: imageBase64 } },
+        ] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseJsonSchema: NUTRITION_SCHEMA,
+          maxOutputTokens: 3000,
+        },
+      }),
+    });
+    if (!response.ok || !response.headers.get('content-type')?.includes('application/json')) throw new TypeError('Gemini provider failure');
+    const envelope = JSON.parse(new TextDecoder().decode(await readLimited(response, MAX_PROVIDER_BYTES)));
+    if (envelope.error || envelope.promptFeedback?.blockReason
+      || !Array.isArray(envelope.candidates) || envelope.candidates.length !== 1) throw new TypeError('Invalid Gemini response');
+    const candidate = envelope.candidates[0];
+    if (candidate.finishReason !== 'STOP' || !Array.isArray(candidate.content?.parts)) throw new TypeError('Incomplete Gemini response');
+    const parts = candidate.content.parts.filter(part => !part.thought && typeof part.text === 'string').map(part => part.text);
+    if (!parts.length) throw new TypeError('Empty Gemini response');
+    const output = parts.join('');
+    if (output.length > 30000) throw new TypeError('Oversize Gemini response');
+    return validateAnalysis(JSON.parse(output));
+  } finally { clearTimeout(timer); }
+}
+
 export async function callVision(jpeg, context, env, config, fetchImpl = globalThis.fetch) {
+  if (config.provider === 'gemini') return callGeminiVision(jpeg, context, env, config, fetchImpl);
   const yandex = config.provider === 'yandex';
   const endpoint = yandex ? 'https://ai.api.cloud.yandex.net/v1/responses' : 'https://api.openai.com/v1/responses';
   const headers = { 'Content-Type': 'application/json', ...(yandex ? {
